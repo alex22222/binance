@@ -12,7 +12,7 @@ export const SITE_NAV = Object.freeze([
   ["/assets", "个人资产"],
   // Top-level: system health must be one click away from every page.
   ["/operations", "运行总览"],
-  ["/dashboard", "交易总览", WALLET_GROUP],
+  ["/dashboard", "钱包总览", WALLET_GROUP],
   ["/agentic-wallet/okx", "OKX 钱包", WALLET_GROUP],
   ["/strategies", "策略", WALLET_GROUP],
   ["/reviews", "复盘", WALLET_GROUP],
@@ -20,9 +20,9 @@ export const SITE_NAV = Object.freeze([
   ["/crypto", "BTC 与收藏", CRYPTO_GROUP],
   ["/crypto/desk", "数字货币投研组", CRYPTO_GROUP],
   ["/gmgn/", "GMGN", CRYPTO_GROUP],
-  ["https://poly.spaceflag.site/future-btc5m-bridge", "Poly 跟单"],
-  ["https://polym.trade/perps", "Polymtrade"],
-  ["https://spaceflag.site/multiedge/", "MultiEdge"]
+  ["https://poly.spaceflag.site/future-btc5m-bridge", "Poly 跟单", "更多"],
+  ["https://polym.trade/perps", "Polymtrade", "更多"],
+  ["https://spaceflag.site/multiedge/", "MultiEdge", "更多"]
 ]);
 
 export const THEME_COOKIE = "hq-theme";
@@ -72,7 +72,7 @@ export function siteHeader(active, actions = "", { theme = "light", returnTo } =
     while (index < SITE_NAV.length && SITE_NAV[index][2] === group) members.push(SITE_NAV[index++]);
     // A <details> menu needs no script, so it works under every page's CSP.
     const here = members.some(([href]) => href === current);
-    links += `<details class="site-group${here ? " is-current" : ""}"><summary>${group}</summary><div class="site-submenu">${members.map(link).join("")}</div></details>`;
+    links += `<details class="site-group${group === "更多" ? " site-more" : ""}${here ? " is-current" : ""}"><summary>${group}</summary><div class="site-submenu">${members.map(link).join("")}</div></details>`;
   }
   const themeReturn = safeReturnPath(returnTo || current);
   const right = `${actions}${SITE_SETTINGS(theme, themeReturn)}`;
@@ -177,6 +177,7 @@ background-size:auto,auto,32px 32px,32px 32px,auto;background-attachment:fixed}
 .site-submenu{display:none;position:absolute;left:0;top:calc(100% + 6px);z-index:40;min-width:168px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow);flex-direction:column;gap:2px}
 .site-group[open] .site-submenu{display:flex}
 .site-submenu a{display:block}
+.site-more .site-submenu{left:auto;right:0}
 @media (hover:hover) and (pointer:fine){.site-group[open] .site-submenu{display:none}.site-group:hover .site-submenu,.site-group:focus-within .site-submenu{display:flex}.site-group::after{content:"";position:absolute;left:0;right:0;top:100%;height:8px}}
 .site-settings>summary{width:38px;height:38px;padding:0;display:grid;place-items:center;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--muted)}.site-settings>summary::after{display:none}.site-settings>summary:hover,.site-settings[open]>summary{color:var(--text);border-color:var(--faint);background:var(--surface)}.site-settings .site-submenu{left:auto;right:0;min-width:210px;padding:6px}.site-settings .site-submenu a{box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;min-height:40px;border-radius:8px;background:transparent;color:var(--text);font-size:13px;font-weight:500;text-align:left;text-decoration:none;white-space:nowrap}.site-settings .site-submenu a svg{flex-shrink:0;color:var(--muted)}.site-settings .site-submenu a.primary,.site-settings .site-submenu a.primary svg{color:var(--brand);font-weight:600}.site-settings .site-submenu a:hover{background:var(--surface-2)}.site-settings .site-submenu a:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .site-actions{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}

@@ -580,7 +580,7 @@ test("overview keeps asset totals and classification without repeating the PnL p
 });
 
 test("PnL tab follows overview and preserves sources, editing, privacy and currency without writing on navigation", async () => {
-  assert.match(personalAssetsHtml({ nonce: "safe" }), /data-page="overview"[^>]*>资产总览<\/button><button data-page="pnl">盈亏<\/button><button data-page="holdings"/);
+  assert.match(personalAssetsHtml({ nonce: "safe" }), /data-page="overview"[^>]*>资产总览<\/button><button data-page="pnl" title="持仓浮动盈亏">浮动盈亏<\/button><button data-page="holdings"/);
   const initial = stateWith([entry({ category: "股票", amount: 500 })]);
   initial.portfolio.stockPnl = [{ accountId: "account-1", amount: -123.45, currency: "CNY", asOf: entry().asOf, source: "screenshot", asOfBasis: "imported" }];
   const ui = await view(initial);

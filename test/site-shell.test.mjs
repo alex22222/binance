@@ -53,15 +53,15 @@ test("navigation leads with market overview and groups the wallet pages in one C
     const html = siteHeader(active);
     const links = [...html.matchAll(/<a href="([^"]+)"(?: aria-current="page"| class="[^"]*")*>([^<]+)<\/a>/g)]
       .map(([, href, label]) => [href, label]);
-    assert.deepEqual(links.slice(0, 4), [["/market", "市场总览"], ["/assets", "个人资产"], ["/operations", "运行总览"], ["/dashboard", "交易总览"]], active);
-    assert.match(html, /<a href="\/dashboard" aria-current="page">交易总览<\/a>/, active);
+    assert.deepEqual(links.slice(0, 4), [["/market", "市场总览"], ["/assets", "个人资产"], ["/operations", "运行总览"], ["/dashboard", "钱包总览"]], active);
+    assert.match(html, /<a href="\/dashboard" aria-current="page">钱包总览<\/a>/, active);
     assert.equal(html.match(/aria-current="page"/g)?.length, 1, active);
   }
   const top = (html) => [...html.split("</nav>")[0].replace(/<div class="site-submenu">[\s\S]*?<\/div>/g, "").matchAll(/<a href="([^"]+)"[^>]*>|<summary>([^<]+)<\/summary>/g)].map(([, href, group]) => href || group);
-  assert.deepEqual(top(siteHeader("/assets")), ["/market", "/assets", "/operations", "智能钱包", "数字货币", "https://poly.spaceflag.site/future-btc5m-bridge", "https://polym.trade/perps", "https://spaceflag.site/multiedge/"]);
+  assert.deepEqual(top(siteHeader("/assets")), ["/market", "/assets", "/operations", "智能钱包", "数字货币", "更多"]);
   const menu = siteHeader("/assets").match(/<details class="site-group"><summary>智能钱包<\/summary><div class="site-submenu">([\s\S]*?)<\/div><\/details>/)[1];
   assert.deepEqual([...menu.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].map(([, href, label]) => [href, label]),
-    [["/dashboard", "交易总览"], ["/agentic-wallet/okx", "OKX 钱包"], ["/strategies", "策略"], ["/reviews", "复盘"], ["/fund-manager", "基金经理"]]);
+    [["/dashboard", "钱包总览"], ["/agentic-wallet/okx", "OKX 钱包"], ["/strategies", "策略"], ["/reviews", "复盘"], ["/fund-manager", "基金经理"]]);
   assert.doesNotMatch(menu, /\/operations|运行总览/);
   for (const active of ["/agentic-wallet/okx", "/strategies", "/reviews", "/fund-manager"]) {
     assert.match(siteHeader(active), new RegExp(`<details class="site-group is-current"><summary>智能钱包</summary>[^]*<a href="${active}" aria-current="page">`), active);

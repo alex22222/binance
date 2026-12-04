@@ -25,7 +25,7 @@ const market = (changes = {}) => ({ schemaVersion: 1, generatedAt: "2026-11-08T0
   signals: [{ symbol: "SPY", status: "OK", asOf: "2026-11-06T14:30:00Z", direction20: "UP", direction60: "DOWN", direction200: "UP", RV20Pct: 15.2, targetVolPct: 10, targetExposurePct: 65.79, exposureChangePp: -2, modelOnly: true }], ...changes
 });
 
-test("market home renders equal-area return tiles, percentage units, real times and plain period links without scripts", () => {
+test("market home renders plain period links and only a readonly safety polling script", () => {
   const html = marketOverviewHtml({ market: market(), reports: {}, now: NOW });
   assert.match(html, /资本市场温度/);
   assert.match(html, /MARKET PULSE/);
@@ -47,7 +47,9 @@ test("market home renders equal-area return tiles, percentage units, real times 
   assert.match(html, /AI 相对 SPY/);
   assert.match(html, /\+1\.25 个百分点/);
   assert.match(html, /<svg[^>]*aria-label="最近 20 个观测点走势"/);
-  assert.doesNotMatch(html, /<script|iframe|fonts\.googleapis|市值权重|美元净流入/);
+  assert.doesNotMatch(html, /<script(?! nonce=")|iframe|fonts\.googleapis|市值权重|美元净流入/);
+  assert.equal(html.match(/<script\b/g)?.length, 1);
+  assert.match(html, /\/api\/dashboard-safety/);
 });
 
 test("selected periods change tile color and returns while missing data stays unknown", () => {
@@ -134,7 +136,7 @@ test("all external strings are escaped, source links are fixed Yahoo hosts and r
     assert.match(html, /&lt;script&gt;report&lt;\/script&gt;/);
     assert.match(html, /href="\/fund-manager\?date=2026-11-08&amp;edition=daily"/);
     assert.equal(html.includes(`href="${url}"`), false);
-    assert.doesNotMatch(html, /<script|<img|<b>research/);
+    assert.doesNotMatch(html, /<script(?! nonce=")|<img|<b>research/);
   }
 });
 
@@ -215,7 +217,7 @@ test("reports retain at most three historical daily entries and the page stays r
   assert.match(html, /@media\(max-width:640px\)/);
   assert.match(html, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(html, /:focus-visible/);
-  assert.doesNotMatch(html, /<script|<iframe|<link[^>]+stylesheet/);
+  assert.doesNotMatch(html, /<script(?! nonce=")|<iframe|<link[^>]+stylesheet/);
 });
 
 

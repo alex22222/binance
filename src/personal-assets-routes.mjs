@@ -19,6 +19,8 @@ import { loadOkxAgenticStatus, projectOkxAgenticAssets } from "./okx-agentic-sta
 import { okxAgenticHtml } from "./okx-agentic-html.mjs";
 import { projectAgenticWallets, readWalletPreferences, saveWalletPreference } from "./agentic-wallet-overview.mjs";
 import { agenticWalletHtml } from "./agentic-wallet-html.mjs";
+import { readDashboardSafety, safetyStatusHtml, safetyRenewal } from "./dashboard-safety.mjs";
+import { liveDashboardHtml } from "./live-dashboard-html.mjs";
 import { THEME_COOKIE, safeReturnPath, themeFromCookie } from "./site-shell.mjs";
 
 const sourceFile = (name) => fileURLToPath(new URL(name, import.meta.url));
@@ -26,6 +28,7 @@ const files = new Map([
   ["/assets/app.mjs", { path: sourceFile("personal-assets-client.mjs"), type: "text/javascript; charset=utf-8" }],
   ["/assets/core.mjs", { path: sourceFile("personal-assets-core.mjs"), type: "text/javascript; charset=utf-8" }]
 ]);
+for (const name of ["dashboard-navigation.mjs", "personal-assets-insights.mjs"]) files.set(`/assets/${name}`, { path: sourceFile(name), type: "text/javascript; charset=utf-8" });
 for (const name of [
   "tesseract.min.js", "tesseract.min.js.LICENSE.txt", "worker.min.js", "worker.min.js.LICENSE.txt", "NOTICE.txt",
   "core/LICENSE", "core/tesseract-core-lstm.wasm.js", "core/tesseract-core-simd-lstm.wasm.js", "core/tesseract-core-relaxedsimd-lstm.wasm.js",
@@ -159,18 +162,6 @@ async function newestJson(directory, readText, listDirectory, statFile) {
   }
   return JSON.parse(await readText(join(directory, newest), "utf8"));
 }
-function renewalView(raw, nowMs) {
-  // Same acceptance rules as the authorization component's public parser: a
-  // status older than three minutes or with unexpected fields is shown as unverified.
-  const valid = raw && raw.schemaVersion === 1 && ["ACTIVE", "HALTED", "EXPIRED", "ERROR"].includes(raw.autoRenewalState)
-    && typeof raw.authorizationAllowed === "boolean" && typeof raw.entryControlsOpen === "boolean"
-    && [raw.checkedAt, raw.leaseExpiresAt, raw.hardDeadline].every((value) => Number.isFinite(Date.parse(value)));
-  const checked = valid ? Date.parse(raw.checkedAt) : NaN;
-  if (!valid || checked > nowMs + 60_000 || nowMs - checked > 180_000) return { verified: false, state: null, reason: "STATUS_UNVERIFIED", checkedAt: valid ? raw.checkedAt : null };
-  return { verified: true, state: raw.autoRenewalState, reason: /^[A-Z][A-Z0-9_]{0,95}$/.test(raw.reason) ? raw.reason : "REASON_WITHHELD",
-    authorizationAllowed: raw.authorizationAllowed && nowMs < Date.parse(raw.leaseExpiresAt) && nowMs < Date.parse(raw.hardDeadline),
-    entryControlsOpen: raw.entryControlsOpen, checkedAt: raw.checkedAt, leaseExpiresAt: raw.leaseExpiresAt, hardDeadline: raw.hardDeadline };
-}
 export async function readOperationsOverview({ stateDir, now = new Date(), systemctl = runSystemctl, readText = readFile, listDirectory = readdir, statFile = stat, renewalPath = RENEWAL_STATUS_PATH } = {}) {
   const nowMs = now.getTime();
   const known = new Set(OPERATIONS_TASKS.map((task) => task.unit));
@@ -186,7 +177,36 @@ export async function readOperationsOverview({ stateDir, now = new Date(), syste
     for (const [id, fields] of parseSystemctlShow(await systemctl(["show", ...tasks.map((task) => `${task.unit}.timer`), "--no-pager", "-p", TIMER_PROPERTIES.join(",")]))) units.set(id, fields);
   } catch { systemdError = "无法读取 systemd 运行状态"; }
   let renewal = { verified: false, state: null, reason: "STATUS_UNVERIFIED", checkedAt: null };
-  try { renewal = renewalView(JSON.parse(await readText(renewalPath, "utf8")), nowMs); } catch {}
+  try { renewal = safetyRenewal(JSON.parse(await readText(renewalPath, "utf8")), nowMs); } catch {}
+  const dataGaps = [];
+  let marketInputs = null;
+  try {
+    const report = JSON.parse(await readText(join(stateDir, "market-overview/latest.json"), "utf8"));
+    marketInputs = Array.isArray(report.assets) ? report.assets : null;
+    if (marketInputs) for (const asset of marketInputs) {
+      const age = nowMs - Date.parse(asset?.fetchedAt), quoteTime = Date.parse(asset?.asOf);
+      // Match the market reader: 45-minute collection/BTC freshness, five
+      // calendar days for closed-market quotes; never use collection as quote time.
+      const quoteLimit = asset?.symbol === "BTC-USD" ? 45 * 60000 : 5 * 86400000;
+      if (!["OK", "PARTIAL"].includes(asset?.status) || asset?.stale === true || !Number.isFinite(quoteTime) || quoteTime > nowMs || nowMs - quoteTime > quoteLimit || !Number.isFinite(age) || age < 0 || age > 45 * 60000) {
+        dataGaps.push({ unit: "market-input", group: "市场总览", label: `${String(asset?.symbol || "未识别").slice(0, 40)} 行情输入`, status: "stale", dataAsOf: asset?.asOf || null,
+          dataNote: "采集完成不代表来源已更新；缓存、缺失或读取过期，查看该标的原始时点。" });
+      }
+    }
+  } catch {}
+  if (!marketInputs?.length) dataGaps.push({ unit: "market-input", group: "市场总览", label: "行情输入未核实", status: "attention", dataNote: "采集完成不代表来源已更新；尚无可核验的逐标的行情。" });
+  try {
+    const sync = JSON.parse(await readText(join(stateDir, "personal-assets-sync.json"), "utf8"));
+    for (const [provider, source] of Object.entries(sync.providers || {})) {
+      if (!source?.connected) continue;
+      const age = nowMs - Date.parse(source.lastFetchedAt);
+      if (source.lastError || !Number.isFinite(age) || age < 0 || age > 36 * 3600000) dataGaps.push({ unit: "asset-input", group: "个人资产",
+        label: `${provider.slice(0, 40)} 估值来源`, status: "attention", dataAsOf: source.lastFetchedAt,
+        dataNote: "采集完成不代表来源已更新；该账户读取失败或过期，保留上次有效估值并核对来源日期。" });
+    }
+  } catch {
+    dataGaps.push({ unit: "asset-input", group: "个人资产", label: "账户估值覆盖未核实", status: "attention", dataNote: "无法读取来源覆盖；不能因同步任务成功就认定账户估值完整。" });
+  }
   const rows = await Promise.all(tasks.map(async (task) => {
     const service = units.get(`${task.unit}.service`) || {};
     const timer = units.get(`${task.unit}.timer`) || {};
@@ -207,6 +227,12 @@ export async function readOperationsOverview({ stateDir, now = new Date(), syste
         if (!row.dataAsOf) row.dataNote = "产物中没有可核验的数据时间";
       } catch { row.dataNote = "产物不存在或无法读取"; }
     }
+    // Collection clocks and quote clocks are deliberately separate. Closed-market
+    // prices can be old without a collector failure; stale fetched inputs are listed above.
+    if (task.unit === "binance-agentic-market-overview") {
+      row.dataAsOf = marketInputs?.map(asset => asset?.asOf).filter(value => typeof value === "string" && Number.isFinite(Date.parse(value)) && Date.parse(value) <= nowMs).sort((a, b) => Date.parse(a) - Date.parse(b))[0] || null;
+      row.dataNote = "最早行情时点（可能含休市）；采集时间不等于行情时间，逐来源缺口见当前问题。";
+    }
     // A trading-session date covers that whole day, so its age counts from the day's end.
     const dataTime = row.dataAsOf ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(row.dataAsOf) ? `${row.dataAsOf}T23:59:59Z` : row.dataAsOf) : NaN;
     const running = ["active", "activating", "reloading"].includes(service.ActiveState);
@@ -216,18 +242,24 @@ export async function readOperationsOverview({ stateDir, now = new Date(), syste
       : service.Result && service.Result !== "success" ? "failed"
       : task.renewal && !(renewal.verified && renewal.state === "ACTIVE") ? (renewal.verified && renewal.state !== "ERROR" ? "attention" : "failed")
       : !row.startedAt && !row.lastTriggerAt ? "never"
-      : task.staleHours && Number.isFinite(dataTime) && nowMs - dataTime > task.staleHours * 3_600_000 ? "stale"
+      : task.unit !== "binance-agentic-market-overview" && task.staleHours && Number.isFinite(dataTime) && nowMs - dataTime > task.staleHours * 3_600_000 ? "stale"
       : "ok";
     return row;
   }));
   const counts = Object.fromEntries(["ok", "running", "failed", "stale", "attention", "never", "finished", "missing"].map((status) => [status, rows.filter((row) => row.status === status).length]));
-  return { generatedAt: now.toISOString(), systemdError, renewal, counts, tasks: rows };
+  return { generatedAt: now.toISOString(), systemdError, renewal, counts, tasks: rows, dataGaps };
 }
 
 export async function handlePersonalAssetsRequest({ request, response, stateDir, requireAllowedOrigin }) {
   const url = new URL(request.url, "http://localhost");
   const path = url.pathname;
   const theme = themeFromCookie(request.headers.cookie);
+  if (path === "/api/dashboard-safety") {
+    if (request.method !== "GET") { json(response, { error: "安全状态仅支持读取。" }, 405); return true; }
+    const safety = await readDashboardSafety({ stateDir });
+    json(response, { ...safety, html: safetyStatusHtml(safety) });
+    return true;
+  }
   if (request.method === "GET" && path === "/api/theme") {
     const set = url.searchParams.get("set") === "dark" ? "dark" : "light";
     const next = safeReturnPath(url.searchParams.get("next") || "/");
@@ -285,18 +317,20 @@ export async function handlePersonalAssetsRequest({ request, response, stateDir,
     const period = url.searchParams.get("period") || "5d";
     if (!["1d", "5d", "20d"].includes(period)) { json(response, { error: "请选择1日、5日或20日。" }, 400); return true; }
     const now = new Date();
-    const [market, reports] = await Promise.all([
+    const [market, reports, safety] = await Promise.all([
       loadMarketOverview(process.env.MARKET_OVERVIEW_DIR || join(stateDir, "market-overview"), { now }),
-      loadLandingReports(resolve(process.env.FUND_MANAGER_DIR || join(stateDir, "fund-manager")), { now })
+      loadLandingReports(resolve(process.env.FUND_MANAGER_DIR || join(stateDir, "fund-manager")), { now }),
+      readDashboardSafety({ stateDir, now })
     ]);
     if (path === "/api/market-overview") { json(response, { market, reports }); return true; }
+    const nonce = randomBytes(16).toString("base64");
     response.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "X-Content-Type-Options": "nosniff"
     });
-    response.end(marketOverviewHtml({ market, reports, period, now, theme }));
+    response.end(marketOverviewHtml({ market, reports, period, now, theme, safety, nonce }));
     return true;
   }
   if (path === "/btc-radar" && request.method === "GET" && new URL(request.url, "http://localhost").searchParams.get("view") === "detail") {
@@ -337,32 +371,36 @@ export async function handlePersonalAssetsRequest({ request, response, stateDir,
     response.end(digitalCurrencyHtml({ radar, watch: status, now: new Date(), theme, view, sort }));
     return true;
   }
-  // Keep the original execution UI and all of its gates in the frozen checkout.
-  // The wallet overview and draft preference store are Dashboard-only modules.
+  // Render execution presentation here; all actions and gates still use the
+  // original server's authenticated control endpoints, unchanged.
   if (request.method === "GET" && ["/dashboard", "/dashboard/"].includes(path)) {
     if (new URL(request.url, "http://localhost").searchParams.get("view") === "execution") {
-      request.url = "/";
-      return false;
+      const safety = await readDashboardSafety({ stateDir });
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      response.end(liveDashboardHtml({ safety }));
+      return true;
     }
     const nonce = randomBytes(16).toString("base64");
     response.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
       "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
     });
-    response.end(agenticWalletHtml({ nonce, theme }));
+    response.end(agenticWalletHtml({ nonce, theme, safety: await readDashboardSafety({ stateDir }) }));
     return true;
   }
   if (request.method === "GET" && ["/operations", "/operations/", "/api/operations"].includes(path)) {
     const overview = await readOperationsOverview({ stateDir });
+    overview.safety = await readDashboardSafety({ stateDir });
     if (path === "/api/operations") { json(response, overview); return true; }
+    const nonce = randomBytes(16).toString("base64");
     response.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      // Server-rendered with no script; the page refreshes itself once a minute.
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      // Only the readonly safety summary polls; task table refreshes each minute.
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "X-Content-Type-Options": "nosniff"
     });
-    response.end(operationsHtml(overview, { theme }));
+    response.end(operationsHtml(overview, { theme, nonce }));
     return true;
   }
   const assetApi = ["/api/assets", "/api/assets/snapshots", "/api/assets/snapshots/compare", "/api/assets/rates/refresh", "/api/assets/funds/configure"].includes(path);

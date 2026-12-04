@@ -58,7 +58,10 @@ test("market landing is authenticated and read-only, preserves trading entry, an
     const html = await page.text();
     assert.match(html, /资本市场温度/);
     assert.match(html, /href="\/market" aria-current="page"/);
-    assert.doesNotMatch(html, /<script/);
+    assert.equal([...html.matchAll(/<script\b/g)].length, 1, "only the readonly safety status reader is added");
+    assert.match(html, /<script nonce="[A-Za-z0-9+/=]+">/);
+    assert.match(html, /\/api\/dashboard-safety/);
+    assert.doesNotMatch(html, /<script src=|\/api\/emergency-stop|\/api\/wallet-login/);
   }
   assert.equal((await fetch(`${origin}/?period=arbitrary`, { headers })).status, 400);
   assert.equal((await fetch(`${origin}/api/market-overview`, { headers, method: "POST" })).status, 405);

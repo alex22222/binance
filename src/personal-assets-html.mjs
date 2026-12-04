@@ -1,4 +1,5 @@
 import { SITE_CSS, siteHeader } from "./site-shell.mjs";
+import { SAFETY_CSS, safetyStatusHtml, safetyStatusScript } from "./dashboard-safety.mjs";
 
 // Asset-type colors, indexed like CATEGORIES in personal-assets-core.mjs. The
 // client paints charts with var(--cat-N) so each theme supplies its own set.
@@ -33,12 +34,13 @@ export function personalAssetsHtml({ nonce, theme = "light" } = {}) {
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>个人资产 · HQ Capital</title>
-<script nonce="${safeNonce}">{(()=>{const theme=${JSON.stringify(theme === "dark" ? "dark" : "light")};document.documentElement.dataset.theme=theme;try{localStorage.setItem("hq-theme",theme);localStorage.setItem("assets-theme",theme);document.cookie="hq-theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"}catch{}})()</script>
+<script nonce="${safeNonce}">(()=>{const theme=${JSON.stringify(theme === "dark" ? "dark" : "light")};document.documentElement.dataset.theme=theme;try{localStorage.setItem("hq-theme",theme);localStorage.setItem("assets-theme",theme);document.cookie="hq-theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"}catch{}})()</script>
 <style>
 ${SITE_CSS}
 :root{--site-width:1280px;${categoryVars(LIGHT_CATEGORY_COLORS)}}
 :root[data-theme=dark]{${categoryVars(DARK_CATEGORY_COLORS)}}
 ${LIGHT_THEME_CSS}
+[aria-label="组合表现与覆盖"],[aria-label="底层风险与托管分层"]{overflow-wrap:anywhere}
 *{box-sizing:border-box}[hidden]{display:none!important}body{font-size:14px;line-height:1.6}
 button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:wait;opacity:.5}a{color:var(--brand)}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
@@ -78,7 +80,7 @@ dialog{color:var(--text);background:var(--surface);border:1px solid var(--line);
 <body>
 ${siteHeader("/assets", "", { theme })}
 <main class="assets-wrap" id="assets-app" aria-label="个人资产管理">
-  <header class="asset-head"><nav class="asset-tabs" aria-label="资产页面导航"><button data-page="overview" aria-current="page">资产总览</button><button data-page="pnl">盈亏</button><button data-page="holdings">账户与持仓</button><button data-page="analysis">资产分析</button><button data-page="history">历史快照</button></nav></header>
+  <header class="asset-head"><nav class="asset-tabs" aria-label="资产页面导航"><button data-page="overview" aria-current="page">资产总览</button><button data-page="pnl" title="持仓浮动盈亏">浮动盈亏</button><button data-page="holdings">账户与持仓</button><button data-page="analysis">资产分析</button><button data-page="history">历史快照</button></nav></header>
   <div id="asset-message" role="status" aria-live="polite" hidden></div>
   <div id="asset-error" role="alert" hidden></div>
   <div id="asset-content"><div class="loading" role="status">正在读取你的资产记录…</div></div>
@@ -187,7 +189,7 @@ function ageText(iso, nowMs) {
 }
 
 // Server-rendered run overview of the systemd timers; see readOperationsOverview.
-export function operationsHtml(overview, { theme = "light" } = {}) {
+export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
   const nowMs = Date.parse(overview.generatedAt);
   const { renewal, counts } = overview;
   const pill = (status) => `<span class="op-pill ${OPERATION_STATUS[status]?.[1] || "muted"}">${OPERATION_STATUS[status]?.[0] || escapeHtml(status)}</span>`;
@@ -206,14 +208,15 @@ export function operationsHtml(overview, { theme = "light" } = {}) {
     return `<span class="num">${beijingTime(started)}</span><small>${detail}</small>`;
   };
   const issueRank = { failed: 0, missing: 1, attention: 2, stale: 3, never: 4 };
-  const issues = overview.tasks
+  const issues = [...overview.tasks, ...(overview.dataGaps || [])]
     .filter((row) => Object.hasOwn(issueRank, row.status))
-    .sort((a, b) => issueRank[a.status] - issueRank[b.status] || a.label.localeCompare(b.label, "zh"));
+    .sort((a, b) => issuePriority(a) - issuePriority(b) || issueRank[a.status] - issueRank[b.status] || a.label.localeCompare(b.label, "zh"));
   const issueList = issues.length
     ? `<section class="op-issues" aria-label="当前问题"><div class="op-issues-head"><h2>当前问题 · ${issues.length}</h2><p>失败、未安装、授权异常、数据滞后与从未运行的任务；先看这里再查下表。</p></div><ul>${issues.map((row) => {
       const detail = [row.dataNote, row.result && row.result !== "success" ? `结果 ${row.result} · 退出码 ${row.exitStatus}` : "", row.dataAsOf ? `数据截至 ${/^\d{4}-\d{2}-\d{2}$/.test(row.dataAsOf) ? `${row.dataAsOf} 交易日` : beijingTime(row.dataAsOf)}` : ""]
         .filter(Boolean).join(" · ");
-      return `<li data-status="${escapeHtml(row.status)}"><div><strong>${escapeHtml(row.label)}</strong>${pill(row.status)}<small class="mono">${escapeHtml(row.group)} · ${escapeHtml(row.unit)}</small></div><p>${escapeHtml(detail || "需要人工核对调度与产物。")}</p></li>`;
+      const target = issueTarget(row);
+      return `<li data-status="${escapeHtml(row.status)}"><div><strong>${escapeHtml(row.label)}</strong>${pill(row.status)}<small class="mono">${escapeHtml(row.group)} · ${escapeHtml(row.unit)}</small></div><p>${escapeHtml(detail || "需要人工核对调度与产物。")}</p><p>${row.result === "success" && row.status === "stale" ? "任务成功，数据仍截至原时点；" : ""}${escapeHtml(issueImpact(row))}</p>${target ? `<a href="${target}">查看对应证据 →</a>` : '<small>尚无对应页面，请人工核对该任务产物。</small>'}</li>`;
     }).join("")}</ul></section>`
     : `<section class="op-issues op-issues-clear" aria-label="当前问题"><div class="op-issues-head"><h2>当前问题 · 0</h2><p>此刻没有失败、授权异常或数据滞后；下表仍保留完整调度记录。</p></div></section>`;
   const groups = [...new Set(overview.tasks.map((row) => row.group))];
@@ -237,10 +240,28 @@ export function operationsHtml(overview, { theme = "light" } = {}) {
 </style></head><body>${siteHeader("/operations", "", { theme })}<main class="op-wrap" aria-label="运行总览">
 <div class="op-head"><div><h1>运行总览</h1><p>系统功能监控与维护 · ${overview.tasks.length} 个定时任务 · 生成于 ${beijingTime(overview.generatedAt)}（北京时间）· 每分钟自动刷新</p></div></div>
 ${overview.systemdError ? `<div class="op-notice" role="alert">${escapeHtml(overview.systemdError)}；下表的运行时间与状态不可用。</div>` : ""}
+<style>${SAFETY_CSS}</style>${safetyStatusHtml(overview.safety)}
 ${issueList}
 <section class="op-metrics" aria-label="状态汇总">${metric("正常", counts.ok, "ok")}${metric("失败 / 未安装", counts.failed + counts.missing, counts.failed + counts.missing ? "bad" : "")}${metric("数据滞后 / 需关注", counts.stale + counts.attention, counts.stale + counts.attention ? "warn" : "")}${metric("运行中", counts.running, "")}
 <div class="op-renewal"><div class="row"><h2>交易授权续签</h2><span class="op-pill ${renewalTone}">${renewal.verified ? escapeHtml(renewal.state) : "未核实"}</span></div><dl><dt>原因</dt><dd class="mono">${escapeHtml(renewal.reason)}</dd>${renewal.verified ? `<dt>买入授权</dt><dd>${renewal.authorizationAllowed && renewal.entryControlsOpen ? "有效" : "已阻断"}</dd><dt>租约到期</dt><dd>${beijingTime(renewal.leaseExpiresAt)}</dd><dt>最终截止</dt><dd>${beijingTime(renewal.hardDeadline)}</dd>` : ""}<dt>检查于</dt><dd>${renewal.checkedAt ? `${beijingTime(renewal.checkedAt)} · ${ageText(renewal.checkedAt, nowMs)}` : "—"}</dd></dl></div></section>
 <div class="op-table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>最近运行</th><th>数据截至</th><th>下次运行</th></tr></thead>${table}</table></div>
 <p class="op-foot">只读视图：读取 systemd 定时器与各任务产物，不触发、不修改任何任务。「当前问题」汇总失败、授权异常与数据滞后；「数据截至」取自任务产物中的数据日期或生成时间；交易日数据按当日结束计算滞后。授权有效不代表通过全部交易风控。</p>
-</main></body></html>`;
+</main>${safetyStatusScript(nonce)}</body></html>`;
+}
+
+function issuePriority(row) {
+  return row.unit === "binance-agentic-authorization" ? 0 : row.group === "交易与风控" ? 1 : ["个人资产", "市场总览", "数字货币"].includes(row.group) ? 2 : 3;
+}
+function issueTarget(row) {
+  if (row.group === "交易与风控") return row.unit === "binance-agentic-trade-review" ? "/reviews" : "/dashboard?view=execution#execution-status";
+  if (row.group === "市场总览") return "/market";
+  if (row.group === "个人资产") return "/assets";
+  if (row.group === "数字货币") return row.unit === "binance-agentic-crypto-watch" ? "/crypto?view=favorites" : "/crypto";
+  if (["策略研究", "纸面模拟"].includes(row.group)) return "/strategies";
+  return null;
+}
+function issueImpact(row) {
+  if (row.unit === "binance-agentic-authorization") return "影响新增买入许可；先核对阻断原因，不代表退出监控同时停止。";
+  if (["个人资产", "市场总览", "数字货币"].includes(row.group)) return "可能影响组合估值或行情判断；核对原始时点，缺失不记作零。";
+  return "核对任务与原始产物；研究缺口不等于实盘故障，不自动补跑。";
 }
