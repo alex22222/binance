@@ -7,6 +7,7 @@
 // share one dropdown in the bar, labelled with that group name.
 const WALLET_GROUP = "智能钱包";
 const CRYPTO_GROUP = "数字货币";
+const LAB_GROUP = "头脑风暴";
 export const SITE_NAV = Object.freeze([
   ["/market", "市场总览"],
   ["/assets", "个人资产"],
@@ -20,9 +21,13 @@ export const SITE_NAV = Object.freeze([
   ["/crypto", "BTC 与收藏", CRYPTO_GROUP],
   ["/crypto/desk", "数字货币投研组", CRYPTO_GROUP],
   ["/gmgn/", "GMGN", CRYPTO_GROUP],
+  ["https://spaceflag.site/multiedge/#brainstorm", "候选池回测", LAB_GROUP],
+  ["https://spaceflag.site/multiedge/brainstorm-returns.html", "收益率报告", LAB_GROUP],
+  ["https://spaceflag.site/multiedge/#candidates", "候选池", LAB_GROUP],
+  ["https://spaceflag.site/multiedge/#experiments", "指标实验", LAB_GROUP],
+  ["https://spaceflag.site/multiedge/", "研究工作台", LAB_GROUP],
   ["https://poly.spaceflag.site/future-btc5m-bridge", "Poly 跟单", "更多"],
-  ["https://polym.trade/perps", "Polymtrade", "更多"],
-  ["https://spaceflag.site/multiedge/", "MultiEdge", "更多"]
+  ["https://polym.trade/perps", "Polymtrade", "更多"]
 ]);
 
 export const THEME_COOKIE = "hq-theme";
@@ -51,7 +56,7 @@ const SITE_SETTINGS = (theme, returnTo) => {
   const dark = theme === "dark";
   const themeLabel = dark ? "明亮模式" : "深色模式";
   const themeItem = `<a class="site-settings-item site-theme" href="${themeToggleHref(dark ? "light" : "dark", returnTo)}" aria-label="${themeLabel}">${icon('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>')}${themeLabel}</a>`;
-  return `<details class="site-group site-settings"><summary aria-label="设置">${icon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')}</summary><div class="site-submenu" aria-label="系统设置">${settingItem("/assets?settings=import", "导入资产", '<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>', " primary")}${settingItem("/assets?settings=sync", "只读同步", '<path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M3 21v-5h5"/>')}${settingItem("/assets?settings=refresh-schedule", "自动更新", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}${settingItem("/assets?settings=statement-passwords", "结单密码", '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>')}${settingItem("/assets?settings=export", "导出备份", '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>')}${themeItem}${settingItem("/assets?settings=logout", "退出登录", '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>')}</div></details>`;
+  return `<details class="site-group site-settings"><summary aria-label="设置">${icon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')}</summary><div class="site-submenu" aria-label="系统设置">${settingItem("/assets?settings=import", "导入资产", '<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>', " primary")}${settingItem("/assets?settings=sync", "只读同步", '<path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M3 21v-5h5"/>')}${settingItem("/assets?settings=refresh-schedule", "自动更新", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}${settingItem("/assets?settings=fixed-expenses", "固定支出", '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3v4m8-4v4M4 10h16m-12 4h4"/>')}${settingItem("/assets?settings=statement-passwords", "结单密码", '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>')}${settingItem("/assets?settings=export", "导出备份", '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>')}${themeItem}${settingItem("/assets?settings=logout", "退出登录", '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>')}</div></details>`;
 };
 
 export function siteHeader(active, actions = "", { theme = "light", returnTo } = {}) {

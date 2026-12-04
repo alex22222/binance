@@ -43,7 +43,9 @@ test("market home renders plain period links and only a readonly safety polling 
   assert.match(html, /收益强弱代理，不代表真实资金净流入\/净流出/);
   assert.match(html, /ETF 为复权收益/);
   assert.match(html, /BTC 按 UTC 自然日/);
-  assert.match(html, /等面积/);
+  assert.match(html, /逐项列表/);
+  assert.match(html, /<table class="asset-list">/);
+  assert.match(html, /<th class="is-selected">5 日<\/th>/);
   assert.match(html, /AI 相对 SPY/);
   assert.match(html, /\+1\.25 个百分点/);
   assert.match(html, /<svg[^>]*aria-label="最近 20 个观测点走势"/);
@@ -54,7 +56,7 @@ test("market home renders plain period links and only a readonly safety polling 
 
 test("selected periods change tile color and returns while missing data stays unknown", () => {
   const html = marketOverviewHtml({ market: market({ assets: [asset(), asset("TLT", { group: "bonds", price: null, change1d: null, history: [], status: "FAILED", error: "接口超时" })] }), period: "1d", now: NOW });
-  assert.match(html, /class="heat-tile negative/);
+  assert.match(html, /class="heat-tile asset-row negative/);
   assert.match(html, /-0\.40%/);
   assert.match(html, /接口超时/);
   assert.match(html, /class="tile-return">—<\/strong>/);
@@ -307,4 +309,13 @@ test("one-sentence reading rejects expired fetches and can explain declines with
     for (const asset of old.assets) asset.fetchedAt = fetchedAt;
     assert.match(reading(marketOverviewHtml({ market: old, now: NOW })), /暂不生成市场解读/);
   }
+});
+
+test("video observation checklist is separate from model scores, retains source and expiry language, and does not call an oil ETF a barrel price", () => {
+ const html=marketOverviewHtml({market:market(),now:NOW});
+ for(const key of ['oil','yield','vix','policy'])assert.match(html,new RegExp(`data-factor="${key}"`));
+ assert.match(html,/香港S叔/);assert.match(html,/xhslink.cn\/o\/5HQgx3FfaS9/);
+ assert.match(html,/不是 TLT 价格/);assert.match(html,/未核实为当前市场定价/);
+ assert.match(html,/不自动猜测政策结果/);assert.match(html,/2026年12月/);
+ assert.match(html,/完整|全段音频/);assert.match(html,/抽帧/);
 });

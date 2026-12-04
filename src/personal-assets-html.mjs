@@ -265,3 +265,178 @@ function issueImpact(row) {
   if (["个人资产", "市场总览", "数字货币"].includes(row.group)) return "可能影响组合估值或行情判断；核对原始时点，缺失不记作零。";
   return "核对任务与原始产物；研究缺口不等于实盘故障，不自动补跑。";
 }
+
+// Private fixed-expense ledger. Amounts are kept in minor units and never
+// converted across currencies. A monthly view does not imply a payment.
+const expensesUrl = "/assets?settings=fixed-expenses";
+const expenseEscape = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+// Consumer-accounting categories, adapted for subscriptions and fixed costs.
+export const expenseCategories = ["餐饮美食", "日用百货", "服饰美容", "数码电器", "交通出行", "爱车养车", "酒店旅行",
+  "住房缴费", "通讯物流", "医疗健康", "保险保障", "教育培训", "文体娱乐", "生活服务", "AI 与数字订阅", "其他"];
+const legacyExpenseCategories = Object.freeze({ AI: "AI 与数字订阅", 服务器: "AI 与数字订阅", 通信: "通讯物流",
+  网络: "通讯物流", 车辆: "爱车养车", 保险: "保险保障", 居住: "住房缴费" });
+const expenseIcons = new Map(Object.entries({
+  ledger:"M5 3h14v18H5zM8 7h8M8 11h8M8 15h5",
+  budget:"M3 5h18v14H3zM3 9h18M8 15h2m4 0h2",
+  paid:"M6 3h12v18l-3-2-3 2-3-2-3 2zM9 11l2 2 4-4",
+  add:"M12 5v14M5 12h14",
+  "餐饮美食":"M5 3v7q2 3 4 0V3M7 3v18M16 3v18m0-18c-3 4-3 7 0 8h2V3z",
+  "日用百货":"M5 8h14l1 13H4zM9 9V6a3 3 0 0 1 6 0v3",
+  "服饰美容":"M8 5l-5 3 3 5 3-2v9h6v-9l3 2 3-5-5-3a4 4 0 0 1-8 0Z",
+  "数码电器":"M3 5h18v12H3zM8 21h8m-4-4v4",
+  "交通出行":"M6 4h12a2 2 0 0 1 2 2v10H4V6a2 2 0 0 1 2-2Zm-2 8h16M7 16v4m10-4v4M7 8h10",
+  "爱车养车":"M5 11l2-5h10l2 5M3 12l2-1h14l2 1v6H3zM6 18v2m12-2v2M7 15h2m6 0h2",
+  "酒店旅行":"M5 7h14v14H5zM9 7V3h6v4M9 11v6m6-6v6",
+  "住房缴费":"m3 10 9-7 9 7M5 9v12h14V9M10 21v-6h4v6",
+  "通讯物流":"M8 3h8v18H8zM11 17h2m-9-6c0-2 1-3 2-4m14 4c0-2-1-3-2-4",
+  "医疗健康":"M4 4h16v16H4zM12 8v8m-4-4h8",
+  "保险保障":"M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6zM9 12l2 2 4-4",
+  "教育培训":"M3 5c4-1 7 0 9 2 2-2 5-3 9-2v14c-4-1-7 0-9 2-2-2-5-3-9-2zm9 2v14",
+  "文体娱乐":"M4 5h16v14H4zM10 9l5 3-5 3z",
+  "生活服务":"M4 10h16v10H4zM3 6h18l-1 4H4zM10 20v-5h4v5",
+  "AI 与数字订阅":"M9 9h6v6H9zM6 6h12v12H6zM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3",
+  "其他":"M5 12h.01M12 12h.01M19 12h.01"
+}));
+const expenseIcon = (name) => `<svg class="expense-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${expenseIcons.get(name) || expenseIcons.get("其他")}"/></svg>`;
+const expenseCategoryLabel = (category) => expenseCategories.includes(category) ? category : legacyExpenseCategories[category] || "其他";
+const expensePrices = ["CNY", "USD"];
+// Dated budget reference, not a card settlement rate.
+export const expenseUsdCny = Object.freeze({ rate: 6.7079, date: "2026-12-02" });
+const expenseCny = (amount, currency) => Math.round(amount * (currency === "USD" ? expenseUsdCny.rate : 1));
+const expenseCycles = { monthly: "月付", yearly: "年付", variable: "按月记实付" };
+const expenseStates = { active: "计入预算", pending: "待确认", paused: "已停用" };
+const expenseMoney = (value, unit) => `${unit === "USD" ? "US$" : "¥"}${(value / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const expenseInputValue = (amount) => amount == null ? "" : (amount / 100).toFixed(2);
+const expenseOptions = (entries, selected) => entries.map(([key, label]) => `<option value="${expenseEscape(key)}"${key === selected ? " selected" : ""}>${expenseEscape(label)}</option>`).join("");
+
+export function fixedExpensesHtml({ theme = "light", month, ledger, editId = "", category = "", error, saved = false } = {}) {
+  const current = ledger.items.find((item) => item.id === editId);
+  const monthUrl = `${expensesUrl}&month=${encodeURIComponent(month)}${category ? `&category=${encodeURIComponent(category)}` : ""}`;
+  let estimate = 0;
+  let spent = 0;
+  let count = 0;
+  let unbudgeted = 0;
+  let visible = 0;
+  const categoryBudgets = new Map();
+  const rows = ledger.items.map((item) => {
+    const budget = item.amount == null ? null : expenseCny(item.amount, item.currency);
+    const monthly = budget == null ? null : item.cycle === "yearly" ? budget / 12 : budget;
+    const label = expenseCategoryLabel(item.category);
+    if (item.status === "active" && monthly != null) {
+      estimate += monthly;
+      if (monthly > 0) categoryBudgets.set(label, (categoryBudgets.get(label) || 0) + monthly);
+    } else if (item.status === "active") unbudgeted += 1;
+    const payment = ledger.payments[month]?.[item.id];
+    const paidCny = payment == null ? null : payment.cnyAmount ?? expenseCny(payment.amount, payment.currency);
+    if (payment != null) { spent += paidCny; count += 1; }
+    if (category && label !== category) return "";
+    visible += 1;
+    const id = expenseEscape(item.id);
+    return `<tr><th scope="row"><strong>${expenseEscape(item.name)}</strong><small>${expenseStates[item.status]}${item.note ? ` · ${expenseEscape(item.note)}` : ""}</small></th><td data-label="类别"><span class="expense-category">${expenseIcon(label)}<span>${expenseEscape(label)}</span></span></td><td data-label="预算 / 周期">${budget == null ? "—" : expenseMoney(budget, "CNY")}<small>${expenseCycles[item.cycle]}${budget != null && item.currency === "USD" ? ` · 原币 ${expenseMoney(item.amount, "USD")}` : ""}</small></td><td data-label="月均预算">${monthly == null || item.status !== "active" ? "—" : expenseMoney(monthly, "CNY")}</td><td data-label="当月实付"><form method="post" action="${expenseEscape(monthUrl)}" class="expense-payment"><input type="hidden" name="action" value="payment"><input type="hidden" name="id" value="${id}"><input type="number" inputmode="decimal" min="0" max="100000000" step="0.01" name="paid" value="${expenseInputValue(payment?.amount)}" placeholder="未记录" aria-label="${expenseEscape(item.name)}当月实付"><select name="paidCurrency" aria-label="实付币种">${expenseOptions(expensePrices.map((c) => [c, c]), payment?.currency ?? "CNY")}</select><button>保存</button></form>${paidCny == null ? "" : `<small>${payment.currency === "USD" ? "参考折算 " : "人民币实付 "}${expenseMoney(paidCny, "CNY")}</small>`}</td><td data-label="操作"><a href="${expenseEscape(monthUrl)}&amp;edit=${id}#expense-editor">编辑</a></td></tr>`;
+  }).join("");
+  const chartRows = [...categoryBudgets].sort((a, b) => b[1] - a[1]);
+  const budgetChart = chartRows.map(([label, subtotal]) => {
+    const share = subtotal / estimate * 100;
+    const fraction = share < 0.1 ? "<0.1%" : `${share.toFixed(1)}%`;
+    const href = `${expensesUrl}&month=${encodeURIComponent(month)}&category=${encodeURIComponent(label)}#expense-breakdown`;
+    return `<li><a class="expense-chart-row" href="${expenseEscape(href)}"${label === category ? ' aria-current="true"' : ""}>
+      <span class="expense-chart-name">${expenseIcon(label)}<span>${expenseEscape(label)}</span></span>
+      <span class="expense-chart-amount">${expenseMoney(subtotal, "CNY")} <span class="expense-chart-share">${expenseEscape(fraction)}</span></span>
+      <svg class="expense-chart-track" width="100%" height="7" aria-hidden="true" focusable="false"><rect width="${share.toFixed(4)}%" height="7" rx="3.5" fill="currentColor"/></svg>
+    </a></li>`;
+  }).join("");
+  return `<!doctype html><html lang="zh-CN" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>固定支出 · HQ Capital</title><style>${SITE_CSS}
+  .expense-main{max-width:1060px;margin:24px auto;padding:0 16px 48px}
+  .expense-main h1,.expense-main h2{margin:0}.expense-main h2{font-size:18px}
+  .expense-main a{color:var(--brand-strong)}.expense-main p,.expense-main small{color:var(--muted)}
+  .expense-main small{display:block;white-space:normal}.expense-back{font-size:13px}.expense-intro{margin:6px 0 0;font-size:14px}
+  .expense-headline,.expense-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+  .expense-headline{margin-top:6px}.expense-add{display:inline-flex;gap:5px;align-items:center;font-size:14px;padding:10px 12px;
+  background:var(--brand-soft);border:1px solid var(--line);border-radius:9px;text-decoration:none;min-height:44px;box-sizing:border-box}
+  .expense-cards,.expense-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .expense-panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin:12px 0}
+  .expense-cards .expense-panel{margin:0;min-width:0}.expense-cards strong{display:block;margin:5px 0 2px;font-size:clamp(18px,4.8vw,27px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .expense-table{overflow-x:auto}.expense-table table{width:100%;border-collapse:collapse}
+  .expense-table th,.expense-table td{padding:9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+  .expense-table td{white-space:nowrap}.expense-table th:first-child{min-width:132px}
+  .expense-main button,.expense-main input,.expense-main select{font:inherit;color:var(--text);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:7px;min-height:40px;min-width:0;box-sizing:border-box}
+  .expense-main button{cursor:pointer;color:var(--brand-strong);font-weight:650}
+  .expense-main label{display:grid;gap:4px;min-width:0}.expense-main label input,.expense-main label select{width:100%;max-width:100%}
+  .expense-month{display:grid;grid-template-columns:minmax(0,168px) minmax(0,190px) minmax(44px,max-content);align-items:end;gap:8px;margin:0 0 12px}
+  .expense-month label{color:var(--muted);font-size:13px}.expense-month input,.expense-month select{font-size:16px}
+  .expense-month input,.expense-month select,.expense-month button{height:44px}
+  .expense-main select{appearance:none;-webkit-appearance:none;padding-right:24px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:right 12px center,right 7px center;background-size:5px 5px;background-repeat:no-repeat}
+  .expense-month input[type=month]::-webkit-date-and-time-value{text-align:left;min-width:0}
+  .expense-payment{display:grid;align-items:center;gap:5px;grid-template-columns:minmax(75px,105px) max-content max-content}
+  .expense-payment button{white-space:nowrap}.expense-table tbody th small{overflow-wrap:anywhere}
+  .expense-category{display:inline-flex;align-items:center;gap:5px;border-radius:var(--radius-pill);background:var(--brand-soft);color:var(--brand-strong);padding:3px 7px;font-size:12px;white-space:nowrap}
+  .expense-icon{flex:none;display:inline-block;vertical-align:middle}.expense-category .expense-icon{width:14px;height:14px}
+  .expense-heading,.expense-editor-title{display:flex;align-items:center;gap:8px}
+  .expense-mark,.expense-kpi-icon{display:inline-grid;place-items:center;border-radius:9px;color:var(--brand-strong);background:var(--brand-soft);width:34px;height:34px;flex:none}
+  .expense-kpi-icon{width:27px;height:27px}.expense-kpi-icon.is-paid{color:var(--green);background:var(--green-soft)}
+  .expense-card-label{display:flex!important;align-items:center;gap:6px}
+  .expense-chart-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px}
+  .expense-chart-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;padding:6px 8px;border-radius:8px;text-decoration:none}
+  .expense-chart-row:hover,.expense-chart-row[aria-current=true]{background:var(--brand-soft);text-decoration:none}
+  .expense-chart-name{display:flex;align-items:center;gap:6px;color:var(--text);font-weight:650;font-size:14px}
+  .expense-chart-name .expense-icon{color:var(--brand-strong);width:16px;height:16px}
+  .expense-chart-amount{color:var(--text);font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;text-align:right}
+  .expense-chart-share{display:inline-block;min-width:5ch;margin-left:4px;color:var(--muted);font-size:12px;font-weight:500}
+  .expense-chart-track{grid-column:1/-1;display:block;background:var(--surface-3);border-radius:999px}
+  .expense-chart-help{margin:3px 0;font-size:13px}.expense-reset{font-size:13px}
+  .expense-notes{font-size:13px;margin:12px 0 16px;color:var(--muted)}.expense-notes summary{cursor:pointer}
+  .expense-notes p{margin:5px 0}.expense-fields{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}
+  .expense-note{grid-column:1/-1}.expense-alert{color:var(--red)!important}.expense-confirm{color:var(--green)!important}
+  .expense-actions{display:flex;gap:12px;align-items:center;margin-top:12px}
+  #expense-breakdown,#expense-editor{scroll-margin-top:110px}
+  @media(max-width:760px){
+    .expense-page .site-actions{order:1;width:auto;margin-left:auto}.expense-page .site-bar{gap:2px 6px}
+    .expense-page .site-nav{gap:1px}.expense-page .site-nav a,.expense-page .site-nav summary{padding:7px 6px;font-size:12px}
+    #expense-breakdown,#expense-editor{scroll-margin-top:10px}
+  }
+  @media(max-width:620px){
+    .expense-main{margin-top:14px;padding-inline:12px}.expense-main h1{font-size:25px}
+    .expense-month{grid-template-columns:minmax(0,1.13fr) minmax(0,1fr) max-content;gap:6px}
+    .expense-month button{min-height:42px}
+    .expense-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .expense-table{padding:10px 12px}.expense-table table,.expense-table tbody{display:block}
+    .expense-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .expense-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--line);padding:7px 0}
+    .expense-table th,.expense-table td{border:0;min-width:0;padding:4px}
+    .expense-table th,.expense-table td[data-label="当月实付"],.expense-table td:only-child{grid-column:1/-1}
+    .expense-table td[data-label="操作"]{text-align:right}.expense-table td[data-label="操作"] a{display:inline-block;padding:8px 0}
+    .expense-table td[data-label]:not([data-label="操作"])::before{content:attr(data-label);display:block;color:var(--muted);font-size:11px}
+    .expense-cards{gap:7px}.expense-cards .expense-panel,.expense-chart{padding:10px}
+    .expense-payment{grid-template-columns:minmax(0,1fr) max-content max-content}
+    .expense-payment input,.expense-fields input,.expense-fields select{font-size:16px}
+  }
+  </style></head><body class="expense-page">${siteHeader("/assets", "", { theme, returnTo: monthUrl })}<main class="expense-main">
+  <a class="expense-back" href="/assets">← 个人资产</a>
+  <div class="expense-headline"><h1 class="expense-heading"><span class="expense-mark">${expenseIcon("ledger")}</span>固定支出</h1><a class="expense-add" href="${expenseEscape(monthUrl)}#expense-editor">${expenseIcon("add")}添加项目</a></div>
+  <p class="expense-intro">人民币汇总 · 年费按月摊 · 实付按扣款月记</p>
+  <details class="expense-notes"><summary>记账及汇率说明</summary>
+    <p>按付款周期设预算，年费除以 12 计入月均。实付只记在扣款月，保留美元原额。</p>
+    <p>预算参考汇率：${expenseUsdCny.date}，1 美元 = ${expenseUsdCny.rate.toFixed(4)} 元人民币。美元账单按记账时的参考汇率折算，不等同于银行卡实际入账；已知人民币扣款时可直接填 CNY。</p>
+  </details>
+  <form class="expense-month" method="get" action="/assets"><input type="hidden" name="settings" value="fixed-expenses"><label>查看月份 <input type="month" name="month" min="2000-01" max="2099-12" required value="${expenseEscape(month)}"></label><label>支出类别 <select name="category">${expenseOptions([["","全部类别"], ...expenseCategories.map((entry) => [entry, entry])], category)}</select></label><button>查看</button></form>
+  ${error ? `<p class="expense-alert" role="alert">${expenseEscape(error)}</p>` : saved ? '<p class="expense-confirm" role="status">已保存。</p>' : ""}
+  <div class="expense-cards"><section class="expense-panel"><small class="expense-card-label"><span class="expense-kpi-icon">${expenseIcon("budget")}</span><span>全账本月均预算</span></small><strong>${expenseMoney(estimate, "CNY")}</strong><small>${unbudgeted ? `${unbudgeted} 项未设预算；` : ""}待确认及已停用不计入</small></section>
+  <section class="expense-panel"><small class="expense-card-label"><span class="expense-kpi-icon is-paid">${expenseIcon("paid")}</span><span>${expenseEscape(month)} 全账本已记实付</span></small><strong>${count ? expenseMoney(spent, "CNY") : "尚未记录"}</strong><small>${count} 笔项目已填写，未填不算零</small></section></div>
+  <section id="expense-breakdown" class="expense-panel expense-chart" aria-labelledby="expense-chart-title">
+    <div class="expense-section-head"><h2 id="expense-chart-title">月均预算构成</h2>${category ? `<a class="expense-reset" href="${expenseEscape(expensesUrl)}&amp;month=${encodeURIComponent(month)}#expense-breakdown">查看全部明细</a>` : ""}</div>
+    <p class="expense-chart-help">${budgetChart ? "全账本各类别占比。点类别筛选下方明细。" : "目前没有大于零的月均预算，添加后会显示分类图表。"}</p>
+    ${budgetChart ? `<ul class="expense-chart-list">${budgetChart}</ul>` : ""}
+  </section>
+  <section class="expense-panel expense-table" aria-labelledby="expense-list-title"><div class="expense-section-head"><h2 id="expense-list-title">${category ? expenseEscape(category) + "明细" : "支出明细"}</h2><small>${visible} 项支出</small></div><table><thead><tr><th scope="col">项目</th><th scope="col">类别</th><th scope="col">预算 / 周期</th><th scope="col">月均预算</th><th scope="col">当月实付</th><th scope="col">操作</th></tr></thead><tbody>${rows || '<tr><td colspan="6">这个类别还没有项目，可在下方添加。</td></tr>'}</tbody></table><small>同一项目在同一月填写累计实付；清空并保存可撤销该月记录。</small></section>
+  <section class="expense-panel" id="expense-editor"><h2 class="expense-editor-title">${expenseIcon(current ? "ledger" : "add")}${current ? "编辑支出项目" : "添加支出项目"}</h2><form method="post" action="${expenseEscape(monthUrl)}${current ? `&amp;edit=${expenseEscape(current.id)}` : ""}#expense-editor"><input type="hidden" name="action" value="item"><input type="hidden" name="id" value="${expenseEscape(current?.id)}"><div class="expense-fields">
+  <label>项目名称<input name="name" required maxlength="60" value="${expenseEscape(current?.name)}" placeholder="例如：汽车保险"></label>
+  <label>类别<select name="category">${expenseOptions(expenseCategories.map((c) => [c, c]), current ? expenseCategoryLabel(current.category) : category || "其他")}</select></label>
+  <label>付款周期<select name="cycle">${expenseOptions(Object.entries(expenseCycles), current?.cycle ?? "monthly")}</select></label>
+  <label>预算币种<select name="currency">${expenseOptions(expensePrices.map((c) => [c, c]), current?.currency ?? "CNY")}</select></label>
+  <label>预算金额<input type="number" name="amount" inputmode="decimal" min="0" max="100000000" step="0.01" value="${expenseInputValue(current?.amount)}" placeholder="可留空"></label>
+  <label>状态<select name="status">${expenseOptions(Object.entries(expenseStates), current?.status ?? "active")}</select></label>
+  <label class="expense-note">备注<input name="note" maxlength="180" value="${expenseEscape(current?.note)}" placeholder="付款日、税费或待确认项"></label></div>
+  <div class="expense-actions"><button>${current ? "保存修改" : "添加项目"}</button>${current ? `<a href="${expenseEscape(monthUrl)}#expense-editor">取消编辑</a>` : ""}</div></form></section></main></body></html>`;
+}

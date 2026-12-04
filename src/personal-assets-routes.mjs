@@ -1,10 +1,10 @@
 import { readAssetFundStatus, configureAssetFund } from "./personal-assets-funds.mjs";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { personalAssetsHtml, statementPasswordsHtml, refreshScheduleHtml, operationsHtml } from "./personal-assets-html.mjs";
+import { personalAssetsHtml, statementPasswordsHtml, refreshScheduleHtml, operationsHtml, fixedExpensesHtml, expenseCategories, expenseUsdCny } from "./personal-assets-html.mjs";
 import { readPersonalAssets, savePersonalAssets, createPersonalAssetsSnapshot, readPersonalAssetsComparison, readStatementPasswordStatus, configureStatementPassword, readAssetRefreshSchedule, configureAssetRefreshSchedule } from "./personal-assets.mjs";
 import { valuePersonalAssetState } from "./personal-assets-fx.mjs";
 import { readAssetSyncStatus, performAssetSyncAction, completeFutuAuthorization } from "./personal-assets-sync.mjs";
@@ -96,6 +96,126 @@ async function readAssetBody(request) {
   } catch {
     throw requestError("无法读取资产数据，请检查格式。", 400);
   }
+}
+
+const expensePath = "fixed-expenses.json";
+const expenseId = /^[a-z0-9-]{1,48}$/;
+const expenseMonth = /^(20[0-9]{2})-(0[1-9]|1[0-2])$/;
+const expenseCurrency = (value) => value === "USD" || value === "CNY";
+function thisExpenseMonth() {
+  const values = new Intl.DateTimeFormat("en", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit" }).formatToParts();
+  return values.find(({ type }) => type === "year").value + "-" + values.find(({ type }) => type === "month").value;
+}
+async function readExpenseLedger(stateDir) {
+  let parsed;
+  try { parsed = JSON.parse(await readFile(join(stateDir, expensePath), "utf8")); }
+  catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return { schemaVersion: 1, items: [], payments: {} };
+  }
+  if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.items) || !parsed.payments || typeof parsed.payments !== "object") {
+    throw new Error("Invalid expense ledger");
+  }
+  return parsed;
+}
+function expenseAmount(raw) {
+  if (!raw) return null;
+  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(raw) || Number(raw) > 100_000_000) throw requestError("请输入有效金额，最多两位小数。", 400);
+  return Math.round(Number(raw) * 100);
+}
+async function readExpenseForm(request) {
+  if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers["content-type"] || "")) throw requestError("请从固定支出表单提交。", 415);
+  let body = "";
+  for await (const chunk of request) {
+    body += chunk;
+    if (Buffer.byteLength(body) > 8192) throw requestError("提交内容过长。", 413);
+  }
+  return new URLSearchParams(body);
+}
+const expenseWrites = new Map();
+async function changeExpenseLedger(stateDir, month, form) {
+  const prior = expenseWrites.get(stateDir) || Promise.resolve();
+  const write = prior.catch(() => {}).then(async () => {
+    const ledger = await readExpenseLedger(stateDir);
+    const id = form.get("id") || "";
+    if (id && !expenseId.test(id)) throw requestError("支出项目编号无效。", 400);
+    const index = ledger.items.findIndex((item) => item.id === id);
+    if (id && index === -1) throw requestError("未找到支出项目。", 404);
+    if (form.get("action") === "item") {
+      const name = form.get("name")?.trim();
+      const note = form.get("note")?.trim() || "";
+      const category = form.get("category");
+      const currency = form.get("currency");
+      const cycle = form.get("cycle");
+      const status = form.get("status");
+      if (!name || name.length > 60 || note.length > 180 || !expenseCategories.includes(category) || !expenseCurrency(currency)
+        || !["monthly", "yearly", "variable"].includes(cycle) || !["active", "pending", "paused"].includes(status)) {
+        throw requestError("请检查项目名称、类别、币种及付款周期。", 400);
+      }
+      const item = { id: id || randomBytes(12).toString("hex"), name, category, currency, cycle, status, amount: expenseAmount(form.get("amount")), note };
+      if (index === -1) {
+        if (ledger.items.length >= 200) throw requestError("支出项目已达上限。", 400);
+        ledger.items.push(item);
+      } else ledger.items[index] = item;
+    } else if (form.get("action") === "category" && index >= 0) {
+      const category = form.get("category");
+      if (!expenseCategories.includes(category)) throw requestError("请选择有效的支出类别。", 400);
+      ledger.items[index].category = category;
+    } else if (form.get("action") === "payment" && index >= 0) {
+      const amount = expenseAmount(form.get("paid"));
+      const currency = form.get("paidCurrency");
+      if (!expenseCurrency(currency)) throw requestError("请选择实付币种。", 400);
+      if (amount == null) {
+        if (ledger.payments[month]) {
+          delete ledger.payments[month][id];
+          if (!Object.keys(ledger.payments[month]).length) delete ledger.payments[month];
+        }
+      } else {
+        const payment = { amount, currency };
+        if (currency === "USD") {
+          const existing = ledger.payments[month]?.[id];
+          const fx = existing?.currency === "USD" && existing.fx ? existing.fx : expenseUsdCny;
+          payment.fx = fx;
+          payment.cnyAmount = Math.round(amount * fx.rate);
+        }
+        (ledger.payments[month] ??= {})[id] = payment;
+      }
+    } else throw requestError("无法识别支出操作。", 400);
+    await mkdir(stateDir, { recursive: true, mode: 0o700 });
+    const temporary = join(stateDir, `.${expensePath}.${randomBytes(8).toString("hex")}`);
+    try {
+      await writeFile(temporary, JSON.stringify(ledger, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+      await rename(temporary, join(stateDir, expensePath));
+    } finally { await rm(temporary, { force: true }); }
+  });
+  expenseWrites.set(stateDir, write);
+  try { await write; } finally { if (expenseWrites.get(stateDir) === write) expenseWrites.delete(stateDir); }
+}
+async function handleFixedExpenses({ request, response, url, stateDir, theme, requireAllowedOrigin }) {
+  const requested = url.searchParams.get("month") || thisExpenseMonth();
+  if (!expenseMonth.test(requested)) throw requestError("请选择有效月份。", 400);
+  const filter = url.searchParams.get("category") || "";
+  const category = expenseCategories.includes(filter) ? filter : "";
+  let error;
+  let status = 200;
+  const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
+  if (request.method === "POST") {
+    if (!request.headers.origin) throw requestError("请从固定支出页面提交。", 403);
+    requireAllowedOrigin(request);
+    try {
+      await changeExpenseLedger(stateDir, requested, await readExpenseForm(request));
+      response.writeHead(303, { ...headers, Location: `/assets?settings=fixed-expenses&month=${requested}${category ? `&category=${encodeURIComponent(category)}` : ""}&saved=1` });
+      response.end();
+      return;
+    } catch (failure) {
+      if (!failure.statusCode || failure.statusCode >= 500) throw failure;
+      error = failure.message;
+      status = failure.statusCode;
+    }
+  } else if (request.method !== "GET") throw requestError("不支持这个请求方法。", 405);
+  const ledger = await readExpenseLedger(stateDir);
+  response.writeHead(status, { ...headers, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" });
+  response.end(fixedExpensesHtml({ ledger, theme, month: requested, category, editId: url.searchParams.get("edit"), error, saved: url.searchParams.get("saved") === "1" }));
 }
 
 // Called only after the Dashboard's shared authentication gate.
@@ -414,6 +534,10 @@ export async function handlePersonalAssetsRequest({ request, response, stateDir,
   const file = files.get(path);
   if (!["/assets", "/assets/"].includes(path) && !assetApi && !syncApi && !aiApi && !statementApi && !refreshApi && !file) return false;
   try {
+    if (["/assets", "/assets/"].includes(path) && url.searchParams.get("settings") === "fixed-expenses") {
+      await handleFixedExpenses({ request, response, url, stateDir, theme, requireAllowedOrigin });
+      return true;
+    }
     if (request.method === "GET" && path === "/api/assets/sync/futu/callback") {
       let success = false;
       try {
