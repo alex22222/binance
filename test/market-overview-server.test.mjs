@@ -49,7 +49,7 @@ test("market landing is authenticated and read-only, preserves trading entry, an
   const anonymousRoot = await fetch(`${origin}/`, { redirect: "manual" });
   assert.equal(anonymousRoot.status, 303);
   assert.equal(anonymousRoot.headers.get("location"), "/login");
-  for (const path of ["/market", "/api/market-overview"]) assert.equal((await fetch(origin + path, { redirect: "manual" })).status, 401);
+  for (const path of ["/market", "/api/market-overview"]) assert.equal((await fetch(origin + path, { redirect: "manual" })).status, path.startsWith("/api/") ? 401 : 303);
   for (const path of ["/", "/?period=1d", "/market", "/market/?period=20d"]) {
     const page = await fetch(origin + path, { headers });
     assert.equal(page.status, 200, path);
