@@ -1,4 +1,5 @@
 import { SITE_CSS, siteHeader } from "./site-shell.mjs";
+import { SAFETY_CSS, safetyStatusHtml, safetyStatusScript } from "./dashboard-safety.mjs";
 
 // Asset-type colors, indexed like CATEGORIES in personal-assets-core.mjs. The
 // client paints charts with var(--cat-N) so each theme supplies its own set.
@@ -23,20 +24,6 @@ const LIGHT_THEME_CSS = `
 [data-theme=light] dialog::backdrop{background:rgba(23,23,33,.35)}
 `;
 
-// Page tools live behind a gear at the right end of the shared top bar; the
-// client opens the menu and runs each item's existing action.
-const icon = (paths) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
-const SETTINGS_MENU = `<div class="settings-menu"><button type="button" class="settings-button" id="settings-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="settings-panel" aria-label="设置" title="设置">${icon('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>')}</button>`
-  + `<div class="settings-panel" id="settings-panel" role="menu" aria-label="资产页设置" hidden>`
-  + `<button type="button" class="settings-item primary" role="menuitem" data-action="import" data-needs-data disabled>${icon('<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>')}导入资产</button>`
-  + `<button type="button" class="settings-item" role="menuitem" data-action="sync" data-needs-data disabled>${icon('<path d="M21 12a9 9 0 0 1-15.5 6.3L3 16M3 12a9 9 0 0 1 15.5-6.3L21 8M21 3v5h-5M3 21v-5h5"/>')}只读同步</button>`
-  + `<a class="settings-item" role="menuitem" href="/assets?settings=refresh-schedule">${icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')}自动更新</a>`
-  + `<a class="settings-item" role="menuitem" href="/assets?settings=statement-passwords">${icon('<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>')}结单密码</a>`
-  + `<button type="button" class="settings-item" role="menuitem" data-action="export" data-needs-data disabled>${icon('<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>')}导出备份</button>`
-  + `<button type="button" class="settings-item" role="menuitem" id="theme-toggle" aria-pressed="false">${icon('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>')}<span id="theme-toggle-label">明亮模式</span></button>`
-  + `<button type="button" class="settings-item" role="menuitem" data-action="logout">${icon('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>')}退出登录</button>`
-  + `</div></div>`;
-
 export function personalAssetsHtml({ nonce, theme = "light" } = {}) {
   const safeNonce = String(nonce).replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
   return `<!doctype html>
@@ -47,12 +34,13 @@ export function personalAssetsHtml({ nonce, theme = "light" } = {}) {
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>个人资产 · HQ Capital</title>
-<script nonce="${safeNonce}">{(()=>{const theme=${JSON.stringify(theme === "dark" ? "dark" : "light")};document.documentElement.dataset.theme=theme;try{localStorage.setItem("hq-theme",theme);localStorage.setItem("assets-theme",theme);document.cookie="hq-theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"}catch{}})()</script>
+<script nonce="${safeNonce}">(()=>{const theme=${JSON.stringify(theme === "dark" ? "dark" : "light")};document.documentElement.dataset.theme=theme;try{localStorage.setItem("hq-theme",theme);localStorage.setItem("assets-theme",theme);document.cookie="hq-theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"}catch{}})()</script>
 <style>
 ${SITE_CSS}
 :root{--site-width:1280px;${categoryVars(LIGHT_CATEGORY_COLORS)}}
 :root[data-theme=dark]{${categoryVars(DARK_CATEGORY_COLORS)}}
 ${LIGHT_THEME_CSS}
+[aria-label="组合表现与覆盖"],[aria-label="底层风险与托管分层"]{overflow-wrap:anywhere}
 *{box-sizing:border-box}[hidden]{display:none!important}body{font-size:14px;line-height:1.6}
 button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:wait;opacity:.5}a{color:var(--brand)}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
@@ -83,16 +71,16 @@ dialog{color:var(--text);background:var(--surface);border:1px solid var(--line);
 @media(max-width:1000px){.overview-distributions{grid-template-columns:1fr}}
 @media(max-width:600px){.stock-pnl-value{font-size:22px}.source-details>summary span{display:block;margin:5px 0 0}.overview-distributions .type-pie-layout{grid-template-columns:1fr}.overview-distributions .type-pie{max-width:200px}.pnl-source{flex-wrap:wrap}}
 @media(max-width:600px){.type-pie-layout{grid-template-columns:1fr;gap:14px}.type-pie{max-width:230px}.type-name{font-size:12px}.type-figures{font-size:12px}.type-name small{max-width:24ch}.type-legend-item{padding:9px 0;gap:8px}.charts:has(.type-chart-panel){grid-template-columns:1fr}.platform-native .platform-number{font-size:17px}}
-.asset-head{justify-content:space-between;border-bottom:1px solid var(--line);padding:22px 0 12px;margin-bottom:22px}.asset-head .asset-tabs{flex:1 1 auto;min-width:0;border:0;padding:0;margin:0}.atlas-live .atlas-bubble{animation:none}.settings-menu{position:relative}.settings-button{display:grid;place-items:center;width:38px;height:38px;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--muted)}.settings-button:hover,.settings-button[aria-expanded=true]{color:var(--text);border-color:var(--faint)}.settings-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:30;display:grid;gap:2px;min-width:196px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow)}.settings-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font-size:13px;text-align:left;white-space:nowrap}.settings-item:hover{background:var(--surface-2)}.settings-item svg{flex-shrink:0;color:var(--muted)}.settings-item.primary,.settings-item.primary svg{color:var(--brand);font-weight:600}.eye-toggle{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted)}.eye-toggle:hover{background:var(--surface-2);color:var(--text)}@media(max-width:760px){.site-actions{order:1;width:auto;margin-left:auto}}.atlas-panel{margin:20px 0;background:radial-gradient(ellipse at 50% 35%,rgba(245,193,79,.045),transparent 65%),var(--surface)}.atlas-plot{position:relative;width:100%;overflow:hidden}.atlas-mobile{display:none}.atlas-position{position:absolute;aspect-ratio:1;transform:translate(-50%,-50%)}.atlas-bubble{position:relative;display:grid;place-items:center;width:100%;height:100%;padding:0;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--bubble-color) 78%,transparent);background:radial-gradient(circle,rgba(14,15,19,.92) 0 50%,color-mix(in srgb,var(--bubble-color) 16%,rgba(14,15,19,.9)) 72%,color-mix(in srgb,var(--bubble-color) 62%,transparent) 100%);box-shadow:0 0 18px color-mix(in srgb,var(--bubble-color) 28%,transparent);color:#fff;container-type:inline-size;animation:atlas-float var(--bubble-duration) ease-in-out var(--bubble-delay) infinite;transition:box-shadow .2s,border-color .2s,transform .2s}.atlas-bubble:hover{border-color:var(--bubble-color);box-shadow:0 0 30px color-mix(in srgb,var(--bubble-color) 55%,transparent);transform:scale(1.04)}.bubble-label{display:grid;justify-items:center;gap:2cqi;text-align:center;max-width:86%;pointer-events:none}.bubble-mark{display:grid;place-items:center;min-width:22cqi;height:22cqi;padding:0 4cqi;border-radius:11cqi;background:var(--bubble-color);color:#0e0f13;font-size:8.5cqi;font-weight:800;letter-spacing:-.02em;margin-bottom:2cqi}.bubble-name{font-size:max(10px,var(--name-size,17cqi));font-weight:700;line-height:1.05;letter-spacing:-.01em;white-space:nowrap}.bubble-value{font-family:var(--font);font-size:max(9px,12cqi);font-weight:500;line-height:1.2;color:rgba(255,255,255,.82)}@container (max-width:72px){.bubble-mark{display:none}}.atlas-stage{background:#0e0f13;border-radius:16px;padding:10px;overflow:hidden}.atlas-key{display:flex;flex-wrap:wrap;gap:6px 14px;padding:10px 6px 2px;font-size:11px;color:rgba(255,255,255,.62)}.atlas-key span{display:inline-flex;align-items:center;gap:6px}.atlas-key i{width:9px;height:9px;border-radius:50%}.atlas-caption{margin:12px 0 16px}.atlas-legend{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}.atlas-legend-row{display:flex;justify-content:space-between;gap:14px;align-items:center;min-height:58px;text-align:left;background:transparent;border:0;border-top:1px solid var(--line-soft);padding:10px 0;color:var(--text)}.atlas-legend-row:hover strong{color:var(--brand)}.atlas-legend-row strong{font-size:12px}.atlas-legend-row>.num{text-align:right;font-size:12px}.atlas-legend-row small,.atlas-unvalued-item small{display:block;font-size:10px;color:var(--muted);font-weight:400;margin-top:3px}.atlas-unvalued{border-top:1px solid var(--line);padding-top:18px;margin-top:16px}.atlas-unvalued h3{font-size:12px;color:var(--muted);margin-bottom:12px}.atlas-unvalued-item{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--muted);padding:9px 12px;text-align:left}.atlas-unvalued-item strong{font-size:11px}.atlas-details{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}.atlas-details>summary{cursor:pointer;font-size:12px;color:var(--muted)}.atlas-details>summary span{margin-left:10px}.atlas-details .platform-grid{margin-top:16px}.atlas-private{margin-top:18px}@keyframes atlas-float{0%,100%{transform:translateY(calc(-1 * var(--float-distance,1.6px)))}50%{transform:translateY(var(--float-distance,1.6px))}}
+.asset-head{justify-content:space-between;border-bottom:1px solid var(--line);padding:22px 0 12px;margin-bottom:22px}.asset-head .asset-tabs{flex:1 1 auto;min-width:0;border:0;padding:0;margin:0}.atlas-live .atlas-bubble{animation:none}.eye-toggle{display:grid;place-items:center;width:38px;height:38px;flex-shrink:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted)}.eye-toggle:hover{background:var(--surface-2);color:var(--text)}.atlas-panel{margin:20px 0;background:radial-gradient(ellipse at 50% 35%,rgba(245,193,79,.045),transparent 65%),var(--surface)}.atlas-plot{position:relative;width:100%;overflow:hidden}.atlas-mobile{display:none}.atlas-position{position:absolute;aspect-ratio:1;transform:translate(-50%,-50%)}.atlas-bubble{position:relative;display:grid;place-items:center;width:100%;height:100%;padding:0;border-radius:50%;border:1.5px solid color-mix(in srgb,var(--bubble-color) 78%,transparent);background:radial-gradient(circle,rgba(14,15,19,.92) 0 50%,color-mix(in srgb,var(--bubble-color) 16%,rgba(14,15,19,.9)) 72%,color-mix(in srgb,var(--bubble-color) 62%,transparent) 100%);box-shadow:0 0 18px color-mix(in srgb,var(--bubble-color) 28%,transparent);color:#fff;container-type:inline-size;animation:atlas-float var(--bubble-duration) ease-in-out var(--bubble-delay) infinite;transition:box-shadow .2s,border-color .2s,transform .2s}.atlas-bubble:hover{border-color:var(--bubble-color);box-shadow:0 0 30px color-mix(in srgb,var(--bubble-color) 55%,transparent);transform:scale(1.04)}.bubble-label{display:grid;justify-items:center;gap:2cqi;text-align:center;max-width:86%;pointer-events:none}.bubble-mark{display:grid;place-items:center;min-width:22cqi;height:22cqi;padding:0 4cqi;border-radius:11cqi;background:var(--bubble-color);color:#0e0f13;font-size:8.5cqi;font-weight:800;letter-spacing:-.02em;margin-bottom:2cqi}.bubble-name{font-size:max(10px,var(--name-size,17cqi));font-weight:700;line-height:1.05;letter-spacing:-.01em;white-space:nowrap}.bubble-value{font-family:var(--font);font-size:max(9px,12cqi);font-weight:500;line-height:1.2;color:rgba(255,255,255,.82)}@container (max-width:72px){.bubble-mark{display:none}}.atlas-stage{background:#0e0f13;border-radius:16px;padding:10px;overflow:hidden}.atlas-key{display:flex;flex-wrap:wrap;gap:6px 14px;padding:10px 6px 2px;font-size:11px;color:rgba(255,255,255,.62)}.atlas-key span{display:inline-flex;align-items:center;gap:6px}.atlas-key i{width:9px;height:9px;border-radius:50%}.atlas-caption{margin:12px 0 16px}.atlas-legend{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}.atlas-legend-row{display:flex;justify-content:space-between;gap:14px;align-items:center;min-height:58px;text-align:left;background:transparent;border:0;border-top:1px solid var(--line-soft);padding:10px 0;color:var(--text)}.atlas-legend-row:hover strong{color:var(--brand)}.atlas-legend-row strong{font-size:12px}.atlas-legend-row>.num{text-align:right;font-size:12px}.atlas-legend-row small,.atlas-unvalued-item small{display:block;font-size:10px;color:var(--muted);font-weight:400;margin-top:3px}.atlas-unvalued{border-top:1px solid var(--line);padding-top:18px;margin-top:16px}.atlas-unvalued h3{font-size:12px;color:var(--muted);margin-bottom:12px}.atlas-unvalued-item{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--muted);padding:9px 12px;text-align:left}.atlas-unvalued-item strong{font-size:11px}.atlas-details{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}.atlas-details>summary{cursor:pointer;font-size:12px;color:var(--muted)}.atlas-details>summary span{margin-left:10px}.atlas-details .platform-grid{margin-top:16px}.atlas-private{margin-top:18px}@keyframes atlas-float{0%,100%{transform:translateY(calc(-1 * var(--float-distance,1.6px)))}50%{transform:translateY(var(--float-distance,1.6px))}}
 @media(max-width:600px){.asset-head{padding-top:16px;margin-bottom:16px}.asset-head .asset-tabs{flex-basis:100%}.atlas-wide{display:none}.atlas-mobile{display:block;--float-distance:.6px}.atlas-legend{grid-template-columns:1fr}.atlas-details>summary span{display:block;margin:5px 0 0}.atlas-panel .section-head{margin-bottom:8px}.bubble-label{gap:5px}.atlas-unvalued .actions{display:grid;grid-template-columns:1fr 1fr}.atlas-legend-row{min-height:64px}}
 @media(prefers-reduced-motion:reduce){.atlas-bubble{animation:none;transition:none}}
 .sleeve-panel{margin-bottom:20px}.sleeve-meter{position:relative;margin:6px 0 12px}.sleeve-bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--surface-3)}.sleeve-bar span{height:100%}.sleeve-target{position:absolute;top:-5px;bottom:-5px;width:2px;margin-left:-1px;background:var(--text);border-radius:1px}.sleeve-core{background:var(--brand)}.sleeve-satellite{background:var(--blue)}.sleeve-unassigned{background:repeating-linear-gradient(45deg,var(--surface-3) 0 4px,var(--muted) 4px 6px)}.sleeve-legend{display:flex;flex-wrap:wrap;gap:8px 24px;font-size:13px}.sleeve-legend>div{display:flex;align-items:baseline;gap:6px}.sleeve-legend strong{font-size:18px}.sleeve-legend small{color:var(--muted);font-size:11px}.sleeve-key{width:10px;height:10px;border-radius:3px;display:inline-block;align-self:center}.sleeve-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:24px;margin-top:16px}.sleeve-columns .bar-list{margin-top:12px}
 </style>
 </head>
 <body>
-${siteHeader("/assets", SETTINGS_MENU, { theme })}
+${siteHeader("/assets", "", { theme })}
 <main class="assets-wrap" id="assets-app" aria-label="个人资产管理">
-  <header class="asset-head"><nav class="asset-tabs" aria-label="资产页面导航"><button data-page="overview" aria-current="page">资产总览</button><button data-page="pnl">盈亏</button><button data-page="holdings">账户与持仓</button><button data-page="analysis">资产分析</button><button data-page="history">历史快照</button></nav></header>
+  <header class="asset-head"><nav class="asset-tabs" aria-label="资产页面导航"><button data-page="overview" aria-current="page">资产总览</button><button data-page="pnl" title="持仓浮动盈亏">浮动盈亏</button><button data-page="holdings">账户与持仓</button><button data-page="analysis">资产分析</button><button data-page="history">历史快照</button></nav></header>
   <div id="asset-message" role="status" aria-live="polite" hidden></div>
   <div id="asset-error" role="alert" hidden></div>
   <div id="asset-content"><div class="loading" role="status">正在读取你的资产记录…</div></div>
@@ -201,7 +189,7 @@ function ageText(iso, nowMs) {
 }
 
 // Server-rendered run overview of the systemd timers; see readOperationsOverview.
-export function operationsHtml(overview, { theme = "light" } = {}) {
+export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
   const nowMs = Date.parse(overview.generatedAt);
   const { renewal, counts } = overview;
   const pill = (status) => `<span class="op-pill ${OPERATION_STATUS[status]?.[1] || "muted"}">${OPERATION_STATUS[status]?.[0] || escapeHtml(status)}</span>`;
@@ -219,6 +207,18 @@ export function operationsHtml(overview, { theme = "light" } = {}) {
       row.result && row.result !== "success" ? `结果 ${escapeHtml(row.result)} · 退出码 ${escapeHtml(row.exitStatus)}` : ""].filter(Boolean).join(" · ");
     return `<span class="num">${beijingTime(started)}</span><small>${detail}</small>`;
   };
+  const issueRank = { failed: 0, missing: 1, attention: 2, stale: 3, never: 4 };
+  const issues = [...overview.tasks, ...(overview.dataGaps || [])]
+    .filter((row) => Object.hasOwn(issueRank, row.status))
+    .sort((a, b) => issuePriority(a) - issuePriority(b) || issueRank[a.status] - issueRank[b.status] || a.label.localeCompare(b.label, "zh"));
+  const issueList = issues.length
+    ? `<section class="op-issues" aria-label="当前问题"><div class="op-issues-head"><h2>当前问题 · ${issues.length}</h2><p>失败、未安装、授权异常、数据滞后与从未运行的任务；先看这里再查下表。</p></div><ul>${issues.map((row) => {
+      const detail = [row.dataNote, row.result && row.result !== "success" ? `结果 ${row.result} · 退出码 ${row.exitStatus}` : "", row.dataAsOf ? `数据截至 ${/^\d{4}-\d{2}-\d{2}$/.test(row.dataAsOf) ? `${row.dataAsOf} 交易日` : beijingTime(row.dataAsOf)}` : ""]
+        .filter(Boolean).join(" · ");
+      const target = issueTarget(row);
+      return `<li data-status="${escapeHtml(row.status)}"><div><strong>${escapeHtml(row.label)}</strong>${pill(row.status)}<small class="mono">${escapeHtml(row.group)} · ${escapeHtml(row.unit)}</small></div><p>${escapeHtml(detail || "需要人工核对调度与产物。")}</p><p>${row.result === "success" && row.status === "stale" ? "任务成功，数据仍截至原时点；" : ""}${escapeHtml(issueImpact(row))}</p>${target ? `<a href="${target}">查看对应证据 →</a>` : '<small>尚无对应页面，请人工核对该任务产物。</small>'}</li>`;
+    }).join("")}</ul></section>`
+    : `<section class="op-issues op-issues-clear" aria-label="当前问题"><div class="op-issues-head"><h2>当前问题 · 0</h2><p>此刻没有失败、授权异常或数据滞后；下表仍保留完整调度记录。</p></div></section>`;
   const groups = [...new Set(overview.tasks.map((row) => row.group))];
   const table = groups.map((group) => `<tbody><tr class="op-group"><th colspan="5">${escapeHtml(group)}</th></tr>${overview.tasks.filter((row) => row.group === group).map((row) => `<tr data-status="${escapeHtml(row.status)}"><td><strong>${escapeHtml(row.label)}</strong><small class="mono">${escapeHtml(row.unit)} · ${escapeHtml(row.cadence)}</small></td><td>${pill(row.status)}</td><td>${runCell(row)}</td><td>${dataCell(row)}</td><td><span class="num">${row.nextRunAt ? beijingTime(row.nextRunAt) : "—"}</span><small>${row.nextRunAt ? ageText(row.nextRunAt, nowMs) : row.status === "finished" ? "一次性任务" : ""}</small></td></tr>`).join("")}</tbody>`).join("");
   const metric = (label, value, tone) => `<div class="op-metric ${tone}"><span>${label}</span><strong>${value}</strong></div>`;
@@ -230,6 +230,7 @@ export function operationsHtml(overview, { theme = "light" } = {}) {
 .op-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.6fr);gap:12px;margin-bottom:18px}.op-metric,.op-renewal{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px 16px}.op-metric span{display:block;color:var(--muted);font-size:12px}.op-metric strong{font-size:26px;font-weight:500;font-variant-numeric:tabular-nums}.op-metric.bad strong{color:var(--red)}.op-metric.warn strong{color:var(--gold)}.op-metric.ok strong{color:var(--green)}
 .op-renewal .row{display:flex;justify-content:space-between;align-items:center;gap:8px}.op-renewal h2{font-size:13px;margin:0;color:var(--muted);font-weight:500}.op-renewal dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:10px 0 0;font-size:12px}.op-renewal dt{color:var(--muted)}.op-renewal dd{margin:0;font-variant-numeric:tabular-nums}
 .op-notice{border:1px solid var(--line);border-left:3px solid var(--red);padding:10px 14px;border-radius:0;background:var(--surface);margin-bottom:16px;color:var(--red)}
+.op-issues{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:16px 18px;margin-bottom:18px}.op-issues-clear{border-color:rgba(31,163,106,.28);background:var(--green-soft)}.op-issues-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:10px}.op-issues-head h2{margin:0;font-size:15px}.op-issues-head p{margin:0;color:var(--muted);font-size:12px}.op-issues ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}.op-issues li{padding:10px 12px;border:1px solid var(--line-soft);border-radius:10px;background:var(--surface-2)}.op-issues li[data-status="failed"],.op-issues li[data-status="missing"]{border-color:rgba(217,45,58,.28)}.op-issues li[data-status="attention"],.op-issues li[data-status="stale"]{border-color:rgba(183,121,31,.28)}.op-issues li>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.op-issues li strong{font-size:13px}.op-issues li small{width:100%;color:var(--muted)}.op-issues li p{margin:6px 0 0;font-size:12px;color:var(--text)}
 .op-table-wrap{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:auto}table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}th{padding:10px 14px;color:var(--muted);font-weight:500;font-size:12px;background:var(--surface-2);border-bottom:1px solid var(--line);white-space:nowrap}td{padding:11px 14px;border-bottom:1px solid var(--line-soft);vertical-align:top;white-space:nowrap}td small{display:block;color:var(--muted);font-size:11px;white-space:normal;max-width:300px}tr.op-group th{background:var(--surface);color:var(--text);font-weight:600;font-size:12px;padding-top:16px}tbody tr:not(.op-group):hover td{background:var(--surface-2)}
 .mono{font-family:var(--font-num)}.num{font-variant-numeric:tabular-nums}.muted{color:var(--muted)}
 .op-pill{display:inline-flex;padding:2px 9px;border-radius:var(--radius-pill);font-size:12px;font-weight:600;white-space:nowrap}.op-pill.ok{color:var(--green);background:var(--green-soft)}.op-pill.bad{color:var(--red);background:var(--red-soft)}.op-pill.warn{color:var(--gold);background:var(--gold-soft)}.op-pill.info{color:var(--blue);background:var(--blue-soft)}.op-pill.muted{color:var(--muted);background:var(--surface-3)}
@@ -237,11 +238,205 @@ export function operationsHtml(overview, { theme = "light" } = {}) {
 @media(max-width:900px){.op-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.op-renewal{grid-column:1/-1}}
 @media(max-width:600px){.op-wrap{padding:20px 12px 40px}td small.mono{display:none}td,th{padding:10px}}
 </style></head><body>${siteHeader("/operations", "", { theme })}<main class="op-wrap" aria-label="运行总览">
-<div class="op-head"><div><h1>运行总览</h1><p>服务器 ${overview.tasks.length} 个定时任务 · 生成于 ${beijingTime(overview.generatedAt)}（北京时间）· 每分钟自动刷新</p></div></div>
+<div class="op-head"><div><h1>运行总览</h1><p>系统功能监控与维护 · ${overview.tasks.length} 个定时任务 · 生成于 ${beijingTime(overview.generatedAt)}（北京时间）· 每分钟自动刷新</p></div></div>
 ${overview.systemdError ? `<div class="op-notice" role="alert">${escapeHtml(overview.systemdError)}；下表的运行时间与状态不可用。</div>` : ""}
+<style>${SAFETY_CSS}</style>${safetyStatusHtml(overview.safety)}
+${issueList}
 <section class="op-metrics" aria-label="状态汇总">${metric("正常", counts.ok, "ok")}${metric("失败 / 未安装", counts.failed + counts.missing, counts.failed + counts.missing ? "bad" : "")}${metric("数据滞后 / 需关注", counts.stale + counts.attention, counts.stale + counts.attention ? "warn" : "")}${metric("运行中", counts.running, "")}
 <div class="op-renewal"><div class="row"><h2>交易授权续签</h2><span class="op-pill ${renewalTone}">${renewal.verified ? escapeHtml(renewal.state) : "未核实"}</span></div><dl><dt>原因</dt><dd class="mono">${escapeHtml(renewal.reason)}</dd>${renewal.verified ? `<dt>买入授权</dt><dd>${renewal.authorizationAllowed && renewal.entryControlsOpen ? "有效" : "已阻断"}</dd><dt>租约到期</dt><dd>${beijingTime(renewal.leaseExpiresAt)}</dd><dt>最终截止</dt><dd>${beijingTime(renewal.hardDeadline)}</dd>` : ""}<dt>检查于</dt><dd>${renewal.checkedAt ? `${beijingTime(renewal.checkedAt)} · ${ageText(renewal.checkedAt, nowMs)}` : "—"}</dd></dl></div></section>
 <div class="op-table-wrap"><table><thead><tr><th>任务</th><th>状态</th><th>最近运行</th><th>数据截至</th><th>下次运行</th></tr></thead>${table}</table></div>
-<p class="op-foot">只读视图：读取 systemd 定时器与各任务产物，不触发、不修改任何任务。「数据截至」取自任务产物中的数据日期或生成时间；交易日数据按当日结束计算滞后。授权有效不代表通过全部交易风控。</p>
-</main></body></html>`;
+<p class="op-foot">只读视图：读取 systemd 定时器与各任务产物，不触发、不修改任何任务。「当前问题」汇总失败、授权异常与数据滞后；「数据截至」取自任务产物中的数据日期或生成时间；交易日数据按当日结束计算滞后。授权有效不代表通过全部交易风控。</p>
+</main>${safetyStatusScript(nonce)}</body></html>`;
+}
+
+function issuePriority(row) {
+  return row.unit === "binance-agentic-authorization" ? 0 : row.group === "交易与风控" ? 1 : ["个人资产", "市场总览", "数字货币"].includes(row.group) ? 2 : 3;
+}
+function issueTarget(row) {
+  if (row.group === "交易与风控") return row.unit === "binance-agentic-trade-review" ? "/reviews" : "/dashboard?view=execution#execution-status";
+  if (row.group === "市场总览") return "/market";
+  if (row.group === "个人资产") return "/assets";
+  if (row.group === "数字货币") return row.unit === "binance-agentic-crypto-watch" ? "/crypto?view=favorites" : "/crypto";
+  if (["策略研究", "纸面模拟"].includes(row.group)) return "/strategies";
+  return null;
+}
+function issueImpact(row) {
+  if (row.unit === "binance-agentic-authorization") return "影响新增买入许可；先核对阻断原因，不代表退出监控同时停止。";
+  if (["个人资产", "市场总览", "数字货币"].includes(row.group)) return "可能影响组合估值或行情判断；核对原始时点，缺失不记作零。";
+  return "核对任务与原始产物；研究缺口不等于实盘故障，不自动补跑。";
+}
+
+// Private fixed-expense ledger. Amounts are kept in minor units and never
+// converted across currencies. A monthly view does not imply a payment.
+const expensesUrl = "/assets?settings=fixed-expenses";
+const expenseEscape = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+// Consumer-accounting categories, adapted for subscriptions and fixed costs.
+export const expenseCategories = ["餐饮美食", "日用百货", "服饰美容", "数码电器", "交通出行", "爱车养车", "酒店旅行",
+  "住房缴费", "通讯物流", "医疗健康", "保险保障", "教育培训", "文体娱乐", "生活服务", "AI 与数字订阅", "其他"];
+const legacyExpenseCategories = Object.freeze({ AI: "AI 与数字订阅", 服务器: "AI 与数字订阅", 通信: "通讯物流",
+  网络: "通讯物流", 车辆: "爱车养车", 保险: "保险保障", 居住: "住房缴费" });
+const expenseIcons = new Map(Object.entries({
+  ledger:"M5 3h14v18H5zM8 7h8M8 11h8M8 15h5",
+  budget:"M3 5h18v14H3zM3 9h18M8 15h2m4 0h2",
+  paid:"M6 3h12v18l-3-2-3 2-3-2-3 2zM9 11l2 2 4-4",
+  add:"M12 5v14M5 12h14",
+  "餐饮美食":"M5 3v7q2 3 4 0V3M7 3v18M16 3v18m0-18c-3 4-3 7 0 8h2V3z",
+  "日用百货":"M5 8h14l1 13H4zM9 9V6a3 3 0 0 1 6 0v3",
+  "服饰美容":"M8 5l-5 3 3 5 3-2v9h6v-9l3 2 3-5-5-3a4 4 0 0 1-8 0Z",
+  "数码电器":"M3 5h18v12H3zM8 21h8m-4-4v4",
+  "交通出行":"M6 4h12a2 2 0 0 1 2 2v10H4V6a2 2 0 0 1 2-2Zm-2 8h16M7 16v4m10-4v4M7 8h10",
+  "爱车养车":"M5 11l2-5h10l2 5M3 12l2-1h14l2 1v6H3zM6 18v2m12-2v2M7 15h2m6 0h2",
+  "酒店旅行":"M5 7h14v14H5zM9 7V3h6v4M9 11v6m6-6v6",
+  "住房缴费":"m3 10 9-7 9 7M5 9v12h14V9M10 21v-6h4v6",
+  "通讯物流":"M8 3h8v18H8zM11 17h2m-9-6c0-2 1-3 2-4m14 4c0-2-1-3-2-4",
+  "医疗健康":"M4 4h16v16H4zM12 8v8m-4-4h8",
+  "保险保障":"M12 3 4 6v5c0 5 4 8 8 10 4-2 8-5 8-10V6zM9 12l2 2 4-4",
+  "教育培训":"M3 5c4-1 7 0 9 2 2-2 5-3 9-2v14c-4-1-7 0-9 2-2-2-5-3-9-2zm9 2v14",
+  "文体娱乐":"M4 5h16v14H4zM10 9l5 3-5 3z",
+  "生活服务":"M4 10h16v10H4zM3 6h18l-1 4H4zM10 20v-5h4v5",
+  "AI 与数字订阅":"M9 9h6v6H9zM6 6h12v12H6zM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3",
+  "其他":"M5 12h.01M12 12h.01M19 12h.01"
+}));
+const expenseIcon = (name) => `<svg class="expense-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${expenseIcons.get(name) || expenseIcons.get("其他")}"/></svg>`;
+const expenseCategoryLabel = (category) => expenseCategories.includes(category) ? category : legacyExpenseCategories[category] || "其他";
+const expensePrices = ["CNY", "USD"];
+// Dated budget reference, not a card settlement rate.
+export const expenseUsdCny = Object.freeze({ rate: 6.7079, date: "2026-12-02" });
+const expenseCny = (amount, currency) => Math.round(amount * (currency === "USD" ? expenseUsdCny.rate : 1));
+const expenseCycles = { monthly: "月付", yearly: "年付", variable: "按月记实付" };
+const expenseStates = { active: "计入预算", pending: "待确认", paused: "已停用" };
+const expenseMoney = (value, unit) => `${unit === "USD" ? "US$" : "¥"}${(value / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const expenseInputValue = (amount) => amount == null ? "" : (amount / 100).toFixed(2);
+const expenseOptions = (entries, selected) => entries.map(([key, label]) => `<option value="${expenseEscape(key)}"${key === selected ? " selected" : ""}>${expenseEscape(label)}</option>`).join("");
+
+export function fixedExpensesHtml({ theme = "light", month, ledger, editId = "", category = "", error, saved = false } = {}) {
+  const current = ledger.items.find((item) => item.id === editId);
+  const monthUrl = `${expensesUrl}&month=${encodeURIComponent(month)}${category ? `&category=${encodeURIComponent(category)}` : ""}`;
+  let estimate = 0;
+  let spent = 0;
+  let count = 0;
+  let unbudgeted = 0;
+  let visible = 0;
+  const categoryBudgets = new Map();
+  const rows = ledger.items.map((item) => {
+    const budget = item.amount == null ? null : expenseCny(item.amount, item.currency);
+    const monthly = budget == null ? null : item.cycle === "yearly" ? budget / 12 : budget;
+    const label = expenseCategoryLabel(item.category);
+    if (item.status === "active" && monthly != null) {
+      estimate += monthly;
+      if (monthly > 0) categoryBudgets.set(label, (categoryBudgets.get(label) || 0) + monthly);
+    } else if (item.status === "active") unbudgeted += 1;
+    const payment = ledger.payments[month]?.[item.id];
+    const paidCny = payment == null ? null : payment.cnyAmount ?? expenseCny(payment.amount, payment.currency);
+    if (payment != null) { spent += paidCny; count += 1; }
+    if (category && label !== category) return "";
+    visible += 1;
+    const id = expenseEscape(item.id);
+    return `<tr><th scope="row"><strong>${expenseEscape(item.name)}</strong><small>${expenseStates[item.status]}${item.note ? ` · ${expenseEscape(item.note)}` : ""}</small></th><td data-label="类别"><span class="expense-category">${expenseIcon(label)}<span>${expenseEscape(label)}</span></span></td><td data-label="预算 / 周期">${budget == null ? "—" : expenseMoney(budget, "CNY")}<small>${expenseCycles[item.cycle]}${budget != null && item.currency === "USD" ? ` · 原币 ${expenseMoney(item.amount, "USD")}` : ""}</small></td><td data-label="月均预算">${monthly == null || item.status !== "active" ? "—" : expenseMoney(monthly, "CNY")}</td><td data-label="当月实付"><form method="post" action="${expenseEscape(monthUrl)}" class="expense-payment"><input type="hidden" name="action" value="payment"><input type="hidden" name="id" value="${id}"><input type="number" inputmode="decimal" min="0" max="100000000" step="0.01" name="paid" value="${expenseInputValue(payment?.amount)}" placeholder="未记录" aria-label="${expenseEscape(item.name)}当月实付"><select name="paidCurrency" aria-label="实付币种">${expenseOptions(expensePrices.map((c) => [c, c]), payment?.currency ?? "CNY")}</select><button>保存</button></form>${paidCny == null ? "" : `<small>${payment.currency === "USD" ? "参考折算 " : "人民币实付 "}${expenseMoney(paidCny, "CNY")}</small>`}</td><td data-label="操作"><a href="${expenseEscape(monthUrl)}&amp;edit=${id}#expense-editor">编辑</a></td></tr>`;
+  }).join("");
+  const chartRows = [...categoryBudgets].sort((a, b) => b[1] - a[1]);
+  const budgetChart = chartRows.map(([label, subtotal]) => {
+    const share = subtotal / estimate * 100;
+    const fraction = share < 0.1 ? "<0.1%" : `${share.toFixed(1)}%`;
+    const href = `${expensesUrl}&month=${encodeURIComponent(month)}&category=${encodeURIComponent(label)}#expense-breakdown`;
+    return `<li><a class="expense-chart-row" href="${expenseEscape(href)}"${label === category ? ' aria-current="true"' : ""}>
+      <span class="expense-chart-name">${expenseIcon(label)}<span>${expenseEscape(label)}</span></span>
+      <span class="expense-chart-amount">${expenseMoney(subtotal, "CNY")} <span class="expense-chart-share">${expenseEscape(fraction)}</span></span>
+      <svg class="expense-chart-track" width="100%" height="7" aria-hidden="true" focusable="false"><rect width="${share.toFixed(4)}%" height="7" rx="3.5" fill="currentColor"/></svg>
+    </a></li>`;
+  }).join("");
+  return `<!doctype html><html lang="zh-CN" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>固定支出 · HQ Capital</title><style>${SITE_CSS}
+  .expense-main{max-width:1060px;margin:24px auto;padding:0 16px 48px}
+  .expense-main h1,.expense-main h2{margin:0}.expense-main h2{font-size:18px}
+  .expense-main a{color:var(--brand-strong)}.expense-main p,.expense-main small{color:var(--muted)}
+  .expense-main small{display:block;white-space:normal}.expense-back{font-size:13px}.expense-intro{margin:6px 0 0;font-size:14px}
+  .expense-headline,.expense-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+  .expense-headline{margin-top:6px}.expense-add{display:inline-flex;gap:5px;align-items:center;font-size:14px;padding:10px 12px;
+  background:var(--brand-soft);border:1px solid var(--line);border-radius:9px;text-decoration:none;min-height:44px;box-sizing:border-box}
+  .expense-cards,.expense-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .expense-panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin:12px 0}
+  .expense-cards .expense-panel{margin:0;min-width:0}.expense-cards strong{display:block;margin:5px 0 2px;font-size:clamp(18px,4.8vw,27px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .expense-table{overflow-x:auto}.expense-table table{width:100%;border-collapse:collapse}
+  .expense-table th,.expense-table td{padding:9px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+  .expense-table td{white-space:nowrap}.expense-table th:first-child{min-width:132px}
+  .expense-main button,.expense-main input,.expense-main select{font:inherit;color:var(--text);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:7px;min-height:40px;min-width:0;box-sizing:border-box}
+  .expense-main button{cursor:pointer;color:var(--brand-strong);font-weight:650}
+  .expense-main label{display:grid;gap:4px;min-width:0}.expense-main label input,.expense-main label select{width:100%;max-width:100%}
+  .expense-month{display:grid;grid-template-columns:minmax(0,168px) minmax(0,190px) minmax(44px,max-content);align-items:end;gap:8px;margin:0 0 12px}
+  .expense-month label{color:var(--muted);font-size:13px}.expense-month input,.expense-month select{font-size:16px}
+  .expense-month input,.expense-month select,.expense-month button{height:44px}
+  .expense-main select{appearance:none;-webkit-appearance:none;padding-right:24px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:right 12px center,right 7px center;background-size:5px 5px;background-repeat:no-repeat}
+  .expense-month input[type=month]::-webkit-date-and-time-value{text-align:left;min-width:0}
+  .expense-payment{display:grid;align-items:center;gap:5px;grid-template-columns:minmax(75px,105px) max-content max-content}
+  .expense-payment button{white-space:nowrap}.expense-table tbody th small{overflow-wrap:anywhere}
+  .expense-category{display:inline-flex;align-items:center;gap:5px;border-radius:var(--radius-pill);background:var(--brand-soft);color:var(--brand-strong);padding:3px 7px;font-size:12px;white-space:nowrap}
+  .expense-icon{flex:none;display:inline-block;vertical-align:middle}.expense-category .expense-icon{width:14px;height:14px}
+  .expense-heading,.expense-editor-title{display:flex;align-items:center;gap:8px}
+  .expense-mark,.expense-kpi-icon{display:inline-grid;place-items:center;border-radius:9px;color:var(--brand-strong);background:var(--brand-soft);width:34px;height:34px;flex:none}
+  .expense-kpi-icon{width:27px;height:27px}.expense-kpi-icon.is-paid{color:var(--green);background:var(--green-soft)}
+  .expense-card-label{display:flex!important;align-items:center;gap:6px}
+  .expense-chart-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px}
+  .expense-chart-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px;padding:6px 8px;border-radius:8px;text-decoration:none}
+  .expense-chart-row:hover,.expense-chart-row[aria-current=true]{background:var(--brand-soft);text-decoration:none}
+  .expense-chart-name{display:flex;align-items:center;gap:6px;color:var(--text);font-weight:650;font-size:14px}
+  .expense-chart-name .expense-icon{color:var(--brand-strong);width:16px;height:16px}
+  .expense-chart-amount{color:var(--text);font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;text-align:right}
+  .expense-chart-share{display:inline-block;min-width:5ch;margin-left:4px;color:var(--muted);font-size:12px;font-weight:500}
+  .expense-chart-track{grid-column:1/-1;display:block;background:var(--surface-3);border-radius:999px}
+  .expense-chart-help{margin:3px 0;font-size:13px}.expense-reset{font-size:13px}
+  .expense-notes{font-size:13px;margin:12px 0 16px;color:var(--muted)}.expense-notes summary{cursor:pointer}
+  .expense-notes p{margin:5px 0}.expense-fields{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}
+  .expense-note{grid-column:1/-1}.expense-alert{color:var(--red)!important}.expense-confirm{color:var(--green)!important}
+  .expense-actions{display:flex;gap:12px;align-items:center;margin-top:12px}
+  #expense-breakdown,#expense-editor{scroll-margin-top:110px}
+  @media(max-width:760px){
+    .expense-page .site-actions{order:1;width:auto;margin-left:auto}.expense-page .site-bar{gap:2px 6px}
+    .expense-page .site-nav{gap:1px}.expense-page .site-nav a,.expense-page .site-nav summary{padding:7px 6px;font-size:12px}
+    #expense-breakdown,#expense-editor{scroll-margin-top:10px}
+  }
+  @media(max-width:620px){
+    .expense-main{margin-top:14px;padding-inline:12px}.expense-main h1{font-size:25px}
+    .expense-month{grid-template-columns:minmax(0,1.13fr) minmax(0,1fr) max-content;gap:6px}
+    .expense-month button{min-height:42px}
+    .expense-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .expense-table{padding:10px 12px}.expense-table table,.expense-table tbody{display:block}
+    .expense-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .expense-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--line);padding:7px 0}
+    .expense-table th,.expense-table td{border:0;min-width:0;padding:4px}
+    .expense-table th,.expense-table td[data-label="当月实付"],.expense-table td:only-child{grid-column:1/-1}
+    .expense-table td[data-label="操作"]{text-align:right}.expense-table td[data-label="操作"] a{display:inline-block;padding:8px 0}
+    .expense-table td[data-label]:not([data-label="操作"])::before{content:attr(data-label);display:block;color:var(--muted);font-size:11px}
+    .expense-cards{gap:7px}.expense-cards .expense-panel,.expense-chart{padding:10px}
+    .expense-payment{grid-template-columns:minmax(0,1fr) max-content max-content}
+    .expense-payment input,.expense-fields input,.expense-fields select{font-size:16px}
+  }
+  </style></head><body class="expense-page">${siteHeader("/assets", "", { theme, returnTo: monthUrl })}<main class="expense-main">
+  <a class="expense-back" href="/assets">← 个人资产</a>
+  <div class="expense-headline"><h1 class="expense-heading"><span class="expense-mark">${expenseIcon("ledger")}</span>固定支出</h1><a class="expense-add" href="${expenseEscape(monthUrl)}#expense-editor">${expenseIcon("add")}添加项目</a></div>
+  <p class="expense-intro">人民币汇总 · 年费按月摊 · 实付按扣款月记</p>
+  <details class="expense-notes"><summary>记账及汇率说明</summary>
+    <p>按付款周期设预算，年费除以 12 计入月均。实付只记在扣款月，保留美元原额。</p>
+    <p>预算参考汇率：${expenseUsdCny.date}，1 美元 = ${expenseUsdCny.rate.toFixed(4)} 元人民币。美元账单按记账时的参考汇率折算，不等同于银行卡实际入账；已知人民币扣款时可直接填 CNY。</p>
+  </details>
+  <form class="expense-month" method="get" action="/assets"><input type="hidden" name="settings" value="fixed-expenses"><label>查看月份 <input type="month" name="month" min="2000-01" max="2099-12" required value="${expenseEscape(month)}"></label><label>支出类别 <select name="category">${expenseOptions([["","全部类别"], ...expenseCategories.map((entry) => [entry, entry])], category)}</select></label><button>查看</button></form>
+  ${error ? `<p class="expense-alert" role="alert">${expenseEscape(error)}</p>` : saved ? '<p class="expense-confirm" role="status">已保存。</p>' : ""}
+  <div class="expense-cards"><section class="expense-panel"><small class="expense-card-label"><span class="expense-kpi-icon">${expenseIcon("budget")}</span><span>全账本月均预算</span></small><strong>${expenseMoney(estimate, "CNY")}</strong><small>${unbudgeted ? `${unbudgeted} 项未设预算；` : ""}待确认及已停用不计入</small></section>
+  <section class="expense-panel"><small class="expense-card-label"><span class="expense-kpi-icon is-paid">${expenseIcon("paid")}</span><span>${expenseEscape(month)} 全账本已记实付</span></small><strong>${count ? expenseMoney(spent, "CNY") : "尚未记录"}</strong><small>${count} 笔项目已填写，未填不算零</small></section></div>
+  <section id="expense-breakdown" class="expense-panel expense-chart" aria-labelledby="expense-chart-title">
+    <div class="expense-section-head"><h2 id="expense-chart-title">月均预算构成</h2>${category ? `<a class="expense-reset" href="${expenseEscape(expensesUrl)}&amp;month=${encodeURIComponent(month)}#expense-breakdown">查看全部明细</a>` : ""}</div>
+    <p class="expense-chart-help">${budgetChart ? "全账本各类别占比。点类别筛选下方明细。" : "目前没有大于零的月均预算，添加后会显示分类图表。"}</p>
+    ${budgetChart ? `<ul class="expense-chart-list">${budgetChart}</ul>` : ""}
+  </section>
+  <section class="expense-panel expense-table" aria-labelledby="expense-list-title"><div class="expense-section-head"><h2 id="expense-list-title">${category ? expenseEscape(category) + "明细" : "支出明细"}</h2><small>${visible} 项支出</small></div><table><thead><tr><th scope="col">项目</th><th scope="col">类别</th><th scope="col">预算 / 周期</th><th scope="col">月均预算</th><th scope="col">当月实付</th><th scope="col">操作</th></tr></thead><tbody>${rows || '<tr><td colspan="6">这个类别还没有项目，可在下方添加。</td></tr>'}</tbody></table><small>同一项目在同一月填写累计实付；清空并保存可撤销该月记录。</small></section>
+  <section class="expense-panel" id="expense-editor"><h2 class="expense-editor-title">${expenseIcon(current ? "ledger" : "add")}${current ? "编辑支出项目" : "添加支出项目"}</h2><form method="post" action="${expenseEscape(monthUrl)}${current ? `&amp;edit=${expenseEscape(current.id)}` : ""}#expense-editor"><input type="hidden" name="action" value="item"><input type="hidden" name="id" value="${expenseEscape(current?.id)}"><div class="expense-fields">
+  <label>项目名称<input name="name" required maxlength="60" value="${expenseEscape(current?.name)}" placeholder="例如：汽车保险"></label>
+  <label>类别<select name="category">${expenseOptions(expenseCategories.map((c) => [c, c]), current ? expenseCategoryLabel(current.category) : category || "其他")}</select></label>
+  <label>付款周期<select name="cycle">${expenseOptions(Object.entries(expenseCycles), current?.cycle ?? "monthly")}</select></label>
+  <label>预算币种<select name="currency">${expenseOptions(expensePrices.map((c) => [c, c]), current?.currency ?? "CNY")}</select></label>
+  <label>预算金额<input type="number" name="amount" inputmode="decimal" min="0" max="100000000" step="0.01" value="${expenseInputValue(current?.amount)}" placeholder="可留空"></label>
+  <label>状态<select name="status">${expenseOptions(Object.entries(expenseStates), current?.status ?? "active")}</select></label>
+  <label class="expense-note">备注<input name="note" maxlength="180" value="${expenseEscape(current?.note)}" placeholder="付款日、税费或待确认项"></label></div>
+  <div class="expense-actions"><button>${current ? "保存修改" : "添加项目"}</button>${current ? `<a href="${expenseEscape(monthUrl)}#expense-editor">取消编辑</a>` : ""}</div></form></section></main></body></html>`;
 }

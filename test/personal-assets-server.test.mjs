@@ -5,6 +5,35 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { emptyPortfolio, PLATFORMS } from "../src/personal-assets-core.mjs";
+import { dashboardLoginLocation } from "../src/dashboard-navigation.mjs";
+
+import { fixedExpensesHtml } from "../src/personal-assets-html.mjs";
+
+test("monthly budget chart shows the whole ledger, excludes unbudgeted and inactive costs, and links to category details", () => {
+  const items = [
+    { id: "food", name: "咖啡样例", category: "餐饮美食", amount: 90000, cycle: "variable", currency: "CNY", status: "active" },
+    { id: "house", name: "物业样例", category: "居住", amount: 360000, cycle: "yearly", currency: "CNY", status: "active" },
+    { id: "car", name: "待确认样例", category: "爱车养车", amount: 250000, cycle: "monthly", currency: "CNY", status: "pending" },
+    { id: "phone", name: "已停用样例", category: "通讯物流", amount: 50000, cycle: "monthly", currency: "CNY", status: "paused" },
+    { id: "unknown", name: "未设预算样例", category: "其他", amount: null, cycle: "monthly", currency: "CNY", status: "active" },
+  ];
+  const month = "2026-12";
+  const ledger = { items, payments: { [month]: { car: { amount: 8000, currency: "CNY" } } } };
+  const html = fixedExpensesHtml({ month, ledger, category: "餐饮美食" });
+  const chart = html.slice(html.indexOf('<section id="expense-breakdown"'), html.indexOf('<section class="expense-panel expense-table"'));
+  assert.match(chart, /月均预算构成/);
+  assert.match(chart, /餐饮美食[\s\S]*?¥900\.00[\s\S]*?75\.0%[\s\S]*?住房缴费[\s\S]*?¥300\.00[\s\S]*?25\.0%/);
+  assert.doesNotMatch(chart, /爱车养车|通讯物流|其他|¥80\.00/);
+  assert.match(chart, /<rect width="75\.0000%"/);
+  assert.match(chart, new RegExp(`month=2026-12&amp;category=${encodeURIComponent("餐饮美食")}#expense-breakdown" aria-current="true"`));
+  assert.match(html, /¥1,200\.00/);
+  assert.match(html, /¥80\.00/);
+  assert.match(html, /餐饮美食明细/);
+  assert.doesNotMatch(html, /物业样例/);
+  const empty = fixedExpensesHtml({ month, ledger: { items: [], payments: {} } });
+  assert.match(empty, /目前没有大于零的月均预算/);
+  assert.doesNotMatch(empty, /<ul class="expense-chart-list">/);
+});
 
 test("personal assets share Dashboard authentication and persist isolated reviewed valuations", async () => {
   const directory = await mkdtemp(join(tmpdir(), "binance-personal-assets-api-"));
@@ -38,10 +67,63 @@ test("personal assets share Dashboard authentication and persist isolated review
     assert.equal(ready, true, stderr);
     const entry = await fetch(`${origin}/assets?view=overview`, { redirect: "manual" });
     assert.equal(entry.status, 303);
-    assert.equal(entry.headers.get("location"), "/login");
+    assert.equal(entry.headers.get("location"), dashboardLoginLocation("/assets?view=overview"));
     for (const path of ["/api/assets/funds/configure", "/api/assets", "/api/assets/rates/refresh", "/api/assets/sync", "/api/assets/sync/futu/callback", "/api/assets/ai", "/api/assets/ai/review", "/api/assets/ai/configure", "/api/assets/statement-passwords", "/assets/app.mjs", "/assets/core.mjs", "/assets/ocr/worker.min.js"]) {
       assert.equal((await fetch(origin + path)).status, 401, path);
     }
+    const ledgerUrl = `${origin}/assets?settings=fixed-expenses&month=2026-12`;
+    const signedOutLedger = await fetch(ledgerUrl, { redirect: "manual" });
+    assert.equal(signedOutLedger.status, 303);
+    assert.equal(signedOutLedger.headers.get("location"), dashboardLoginLocation("/assets?settings=fixed-expenses&month=2026-12"));
+    assert.doesNotMatch(await signedOutLedger.text(), /固定支出|ClashX/);
+    const signedOutWrite = await fetch(ledgerUrl, { method: "POST", body: new URLSearchParams({ action: "item" }), redirect: "manual" });
+    assert.equal(signedOutWrite.status, 401);
+    const form = { action: "item", name: "ClashX <Pro>", category: "通讯物流", currency: "CNY", cycle: "yearly", status: "active", amount: "1100", note: "按年" };
+    const post = (params, selectedOrigin = origin, target = ledgerUrl) => fetch(target, {
+      method: "POST", headers: { ...headers, ...(selectedOrigin ? { Origin: selectedOrigin } : {}) },
+      body: new URLSearchParams(params), redirect: "manual"
+    });
+    assert.equal((await post(form, "https://outside.example")).status, 403);
+    assert.equal((await post(form, "")).status, 403);
+    assert.equal((await post({ ...form, amount: "-1" })).status, 400);
+    assert.equal((await post(form)).status, 303);
+    assert.equal((await post({ ...form, name: "水电煤", category: "住房缴费", cycle: "variable", amount: "" })).status, 303);
+    assert.equal((await post({ ...form, name: "Kimi", status: "pending", amount: "199", cycle: "monthly" })).status, 303);
+    const ledgerFile = join(directory, "fixed-expenses.json");
+    const ledger = JSON.parse(await readFile(ledgerFile, "utf8"));
+    assert.equal((await stat(ledgerFile)).mode & 0o777, 0o600);
+    assert.deepEqual(ledger.items.map((item) => item.amount), [110000, null, 19900]);
+    const [clash, utilities] = ledger.items;
+    const pageLedger = await fetch(ledgerUrl, { headers });
+    assert.equal(pageLedger.headers.get("cache-control"), "private, no-store");
+    const ledgerHtml = await pageLedger.text();
+    assert.match(ledgerHtml, /ClashX &lt;Pro&gt;/);
+    assert.doesNotMatch(ledgerHtml, /ClashX <Pro>/);
+    assert.match(ledgerHtml, /¥91\.67/);
+    assert.match(ledgerHtml, /尚未记录/);
+    assert.match(ledgerHtml, /<th scope="col">类别<\/th>/);
+    assert.match(ledgerHtml, /class="expense-category"><svg[^>]+aria-hidden="true"[^>]+><path[^>]+\/><\/svg><span>通讯物流<\/span>/);
+    assert.match(ledgerHtml, /expense-kpi-icon is-paid/);
+    assert.match(ledgerHtml, /expense-heading/);
+    const filtered = await (await fetch(ledgerUrl + "&category=" + encodeURIComponent("住房缴费"), { headers })).text();
+    assert.match(filtered, /水电煤/);
+    assert.doesNotMatch(filtered, /ClashX/);
+    assert.match(filtered, /全账本月均预算/);
+    assert.match(filtered, /¥91\.67/);
+    assert.equal((await post({ action: "category", id: clash.id, category: "伪造" })).status, 400);
+    assert.equal((await post({ action: "category", id: clash.id, category: "AI 与数字订阅" })).status, 303);
+    assert.deepEqual(JSON.parse(await readFile(ledgerFile, "utf8")).items[0], { ...clash, category: "AI 与数字订阅" });
+
+    assert.equal((await post({ action: "payment", id: utilities.id, paid: "188.95", paidCurrency: "CNY" })).status, 303);
+    assert.equal((await post({ action: "payment", id: clash.id, paid: "6.85", paidCurrency: "USD" })).status, 303);
+    assert.match(await (await fetch(ledgerUrl, { headers })).text(), /¥234\.90/);
+    assert.match(await (await fetch(ledgerUrl.replace("2026-12", "2027-01"), { headers })).text(), /尚未记录/);
+    assert.equal((await post({ ...form, id: utilities.id, name: "水电煤", category: "住房缴费", cycle: "variable", amount: "", currency: "USD" })).status, 303);
+    assert.match(await (await fetch(ledgerUrl, { headers })).text(), /¥234\.90/);
+    assert.equal((await post({ action: "payment", id: utilities.id, paid: "", paidCurrency: "CNY" })).status, 303);
+    const storedPayments = JSON.parse(await readFile(ledgerFile, "utf8")).payments["2026-12"];
+    assert.equal(storedPayments[utilities.id], undefined);
+    assert.deepEqual(storedPayments[clash.id], { amount: 685, currency: "USD", cnyAmount: 4595, fx: { rate: 6.7079, date: "2026-12-02" } });
     const page = await fetch(`${origin}/assets`, { headers });
     assert.equal(page.status, 200);
     assert.equal(page.headers.get("cache-control"), "no-store");
@@ -69,13 +151,13 @@ test("personal assets share Dashboard authentication and persist isolated review
       assert.equal(dashboard.status, 200, path);
       assert.equal(dashboard.headers.get("cache-control"), "no-store", path);
       const dashboardHtml = await dashboard.text();
-      assert.match(dashboardHtml, /<summary>智能钱包<\/summary><div class="site-submenu"><a href="\/dashboard" aria-current="page">交易总览<\/a>/, path);
+      assert.match(dashboardHtml, /<summary>智能钱包<\/summary><div class="site-submenu"><a href="\/dashboard" aria-current="page">钱包总览<\/a>/, path);
       assert.match(dashboardHtml, /id="wallet-okx"/, path);
     }
     for (const path of ["/dashboard", "/dashboard/"]) {
       const anonymous = await fetch(origin + path, { redirect: "manual" });
       assert.equal(anonymous.status, 303, path);
-      assert.equal(anonymous.headers.get("location"), "/login", path);
+      assert.equal(anonymous.headers.get("location"), dashboardLoginLocation(path), path);
     }
     assert.match(html, /个人资产/);
     assert.match(html, /\/assets\/app\.mjs/);
@@ -105,7 +187,7 @@ test("personal assets share Dashboard authentication and persist isolated review
     assert.equal((await fetch(`${origin}/api/assets/funds/configure`, { method: "POST", headers: { ...headers, Origin: origin, "Content-Type": "application/json" }, body: "{}" })).status, 400);
     const beforeRefresh = await readFile(statePath, "utf8");
     const refreshPage = "/assets?settings=refresh-schedule";
-    assert.equal((await fetch(origin + refreshPage, { redirect: "manual" })).headers.get("location"), "/login");
+    assert.equal((await fetch(origin + refreshPage, { redirect: "manual" })).headers.get("location"), dashboardLoginLocation(refreshPage));
     const refreshResponse = await fetch(origin + refreshPage, { headers });
     assert.equal(refreshResponse.status, 200); assert.equal(refreshResponse.headers.get("cache-control"), "no-store");
     const refreshHtml = await refreshResponse.text(); assert.match(refreshHtml, /type="time"/);
@@ -124,12 +206,12 @@ test("personal assets share Dashboard authentication and persist isolated review
     assert.equal((await stat(join(directory, "personal-assets-refresh.json"))).mode & 0o777, 0o600);
     assert.equal(await readFile(statePath, "utf8"), beforeRefresh);
     const passwordPage = "/assets?settings=statement-passwords";
-    assert.equal((await fetch(origin + passwordPage, { redirect: "manual" })).headers.get("location"), "/login");
+    assert.equal((await fetch(origin + passwordPage, { redirect: "manual" })).headers.get("location"), dashboardLoginLocation(passwordPage));
     const passwordResponse = await fetch(origin + passwordPage, { headers });
     assert.equal(passwordResponse.status, 200);
     assert.equal(passwordResponse.headers.get("cache-control"), "no-store");
     const passwordHtml = await passwordResponse.text();
-    assert.match(html, /role="menuitem" href="\/assets\?settings=statement-passwords"/);
+    assert.match(html, /<details class="site-group site-settings">[\s\S]*?<a class="site-settings-item" href="\/assets\?settings=statement-passwords"/);
     assert.match(passwordHtml, /盈立香港[\s\S]*盈立新加坡/);
     assert.match(passwordHtml, /type="password"/);
     assert.doesNotMatch(passwordHtml, /\/assets\/app\.mjs|\/api\/assets\/ai/);

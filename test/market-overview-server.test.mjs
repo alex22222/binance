@@ -49,7 +49,7 @@ test("market landing is authenticated and read-only, preserves trading entry, an
   const anonymousRoot = await fetch(`${origin}/`, { redirect: "manual" });
   assert.equal(anonymousRoot.status, 303);
   assert.equal(anonymousRoot.headers.get("location"), "/login");
-  for (const path of ["/market", "/api/market-overview"]) assert.equal((await fetch(origin + path, { redirect: "manual" })).status, 401);
+  for (const path of ["/market", "/api/market-overview"]) assert.equal((await fetch(origin + path, { redirect: "manual" })).status, path.startsWith("/api/") ? 401 : 303);
   for (const path of ["/", "/?period=1d", "/market", "/market/?period=20d"]) {
     const page = await fetch(origin + path, { headers });
     assert.equal(page.status, 200, path);
@@ -58,7 +58,10 @@ test("market landing is authenticated and read-only, preserves trading entry, an
     const html = await page.text();
     assert.match(html, /资本市场温度/);
     assert.match(html, /href="\/market" aria-current="page"/);
-    assert.doesNotMatch(html, /<script/);
+    assert.equal([...html.matchAll(/<script\b/g)].length, 1, "only the readonly safety status reader is added");
+    assert.match(html, /<script nonce="[A-Za-z0-9+/=]+">/);
+    assert.match(html, /\/api\/dashboard-safety/);
+    assert.doesNotMatch(html, /<script src=|\/api\/emergency-stop|\/api\/wallet-login/);
   }
   assert.equal((await fetch(`${origin}/?period=arbitrary`, { headers })).status, 400);
   assert.equal((await fetch(`${origin}/api/market-overview`, { headers, method: "POST" })).status, 405);

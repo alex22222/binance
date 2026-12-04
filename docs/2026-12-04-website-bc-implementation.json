@@ -1,0 +1,52 @@
+{
+  "dateBeijing": "2026-12-04",
+  "status": "LOCAL_IMPLEMENTATION_VERIFIED_WITH_DATA_PREREQUISITES_PENDING",
+  "plan": "docs/2026-12-04-website-improvement-plan.md",
+  "completedLocally": {
+    "B1": ["首页安全状态、区间、原始行情截止、区间解读和正式日报入口前置", "固定5日观察折叠并明确不随所选区间变化", "日报前置本期结论与风险节选，完整内容仍可展开，历史/预览/未来日期明确标注", "外部工具移入更多，保留原链接与新标签页行为"],
+    "B2": ["已知文档请求安全登录回跳，API及资源维持401", "白名单路径及参数校验，拒绝外站、编码绕过、控制接口和logout目标", "30天保持登录默认不勾选；原限流、签名Cookie与退出标记机制保留", "资产5个页签支持直达、刷新、前进后退；主题切换保留当前视图", "浮动盈亏与资产估值变化明确区别于投资收益"],
+    "B3": ["Paper观察、每日归档、实盘结果分别展示来源时点", "回测标题及不同窗口隔离展示；未提供资金/仓位口径不推断", "本地读档和写档默认均为projectRoot/state/strategy-daily；未运行归档任务"],
+    "C1": ["已计入估值、待复核原币、陈旧/部分/缺价及未知来源分别展示", "确认账户不等于完成结单对账，已对账金额不填零", "无已知全资产分母时不显示金额覆盖率"],
+    "C2Foundation": ["独立无IO的精确十进制对账校验器，未接入生产收益展示或账本写入", "来源编号去重及冲突保留，原币折算、时区、首次可用时间和凭证引用校验", "入金、内部转账、覆盖更正、拆分、分红及费用净额分别处理", "未解释差额不塞入价格损益；资料或分段估值不完整时不计算收益率", "合成案例的TWR分段计算仅验证算法，不是任何真实账户表现"],
+    "C3": ["同指数风险归并但账户、产品及代币化身份保留；未拆分账户总额不因名称被当成指数敞口", "现金、稳定币、未穿透组合和衍生品净权益分开", "名义多空、保证金、杠杆和强平价缺失保持未核实", "只对明确分类股票ETF提供只读下跌假设，不改风险规则"]
+  },
+  "notCompletedOrNotPublished": [
+    "尚未由用户指定首个真实试点账户及完整结单月份，未执行真实结单周期逐项复算",
+    "真实分红、费用、公司行动、价格与汇率交叉项的来源级归因仍需试点凭证验证；没有迁移历史账本",
+    "未发布MWR、组合实际收益、同口径基准或超额收益",
+    "外汇敏感度及赎回/流动性场景缺少底层证据，暂不量化",
+    "生产归档服务、权限、排期与真实产物仍未核实：SSH签名代理communication with agent failed，认证失败；不能据此判断服务器或归档故障"
+  ],
+  "verification": {
+    "beforeTargeted": {"passed": 50, "failed": 0},
+    "finalTargeted": {"passed": 203, "failed": 0},
+    "formalTestDirectory": {"passed": 1391, "skipped": 2, "failed": 1, "remainingFailure": "既有Mac vault历史账本解析断言，第一批干净HEAD已复现"},
+    "gitDiffCheck": "PASS",
+    "browser": {
+      "fixturesOnly": true,
+      "widths": [360, 390, 430, 1440],
+      "marketReportLinkBottomAt390": 680,
+      "marketReportLinkBottomAt360": 725,
+      "letterRiskHeadingTopAt390": 719,
+      "assetsFiveViews": "均无页面横向溢出；矩阵操作全部GET",
+      "strategyArchives": ["missing", "present"],
+      "expandedMoreMenu": "360/390/430/1440px展开后页面宽度等于视口；3个外部链接保留新标签页行为",
+      "theme": "light/dark及刷新保留analysis视图",
+      "login": "本地真实Dashboard进程，匿名history视图经登录返回history；未勾选30天",
+      "consoleErrorsAfterFixtureCorrection": 0
+    },
+    "logsAndScreenshots": "/tmp/binance-batch-bc.FXlhai",
+    "finalLogs": ["full-delivery.log", "targeted-delivery.log"],
+    "preservation": {"originalDirtyAndUntrackedFiles": 304, "intentionalOverlaps": 9, "otherOriginalFiles": "SHA256 unchanged"},
+    "tradingControlHandlers": "serve-live-dashboard中auto-approval及其后全部交易控制处理器与HEAD逐字节一致"
+  },
+  "releaseBoundary": {
+    "commit": false, "push": false, "deploy": false, "productionRestart": false,
+    "tradingRulesChanged": false, "riskRulesChanged": false, "walletAuthorizationChanged": false,
+    "ui": "在第一批基础上继续叠加，未来仍须按精确文件清单隔离发布",
+    "authenticationEntry": "scripts/serve-live-dashboard.mjs的登录回跳修改必须独立发布审查；不作为纯UI文件直接覆盖交易checkout",
+    "reconciliation": "独立本地研究底座；未加载为实盘、未改存储schema、未补历史",
+    "timers": "未启用或变更任何调度"
+  },
+  "nextRequiredInput": "用户指定试点账户及完整结单月份；恢复SSH签名代理后才可重做生产归档只读核验"
+}
