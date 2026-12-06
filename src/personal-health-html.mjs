@@ -66,8 +66,17 @@ function show(value, format) {
   return format(value);
 }
 
-function chart(days, [key, title, format]) {
-  const points = days.filter((day) => typeof day[key] === "number").map((day) => ({ date: day.date, value: day[key] }));
+function chart(days, [key, title, format], end, range) {
+  const widthDays = range === "30d" ? 30 : 7;
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  const startMs = endMs - (widthDays - 1) * 86_400_000;
+  const byDate = new Map(days.map((day) => [day.date, day[key]]));
+  const slots = Array.from({ length: widthDays }, (_, index) => {
+    const date = new Date(startMs + index * 86_400_000).toISOString().slice(0, 10);
+    const value = byDate.get(date);
+    return { date, index, value: typeof value === "number" ? value : null };
+  });
+  const points = slots.filter((slot) => slot.value !== null);
   if (!points.length) {
     return `<section class="health-chart"><header><h3>${escape(title)}</h3></header><p class="health-empty">这个区间还没有${escape(title)}</p></section>`;
   }
@@ -78,19 +87,32 @@ function chart(days, [key, title, format]) {
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
-  const coords = points.map((point, index) => {
-    const x = points.length === 1 ? width / 2 : pad + (index * (width - pad * 2)) / (points.length - 1);
-    const y = pad + (1 - (point.value - min) / span) * (height - pad * 2);
+  const place = (slot) => {
+    const x = widthDays === 1 ? width / 2 : pad + (slot.index * (width - pad * 2)) / (widthDays - 1);
+    const y = pad + (1 - (slot.value - min) / span) * (height - pad * 2);
     return [x, y];
-  });
-  const line = points.length > 1
-    ? `<polyline points="${coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
-    : "";
-  const dots = coords.map(([x, y], index) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6"><title>${escape(points[index].date)} ${escape(format(points[index].value))}</title></circle>`).join("");
+  };
+  const runs = [];
+  let run = [];
+  for (const slot of slots) {
+    if (slot.value === null) {
+      if (run.length) runs.push(run);
+      run = [];
+    } else run.push(slot);
+  }
+  if (run.length) runs.push(run);
+  const line = runs.filter((segment) => segment.length > 1).map((segment) =>
+    `<polyline points="${segment.map((slot) => place(slot).map((coord) => coord.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+  ).join("");
+  const dots = points.map((slot) => {
+    const [x, y] = place(slot);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6"><title>${escape(slot.date)} ${escape(format(slot.value))}</title></circle>`;
+  }).join("");
   const latest = points.at(-1);
+  const axisStart = new Date(startMs).toISOString().slice(5, 10);
   return `<section class="health-chart"><header><h3>${escape(title)}</h3><strong>${escape(format(latest.value))}</strong></header>
     <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escape(title)}，区间内 ${points.length} 个有值的日期，最新 ${escape(format(latest.value))}">${line}${dots}</svg>
-    <p class="health-axis"><span>${escape(points[0].date.slice(5))}</span><span>${escape(latest.date.slice(5))}</span></p></section>`;
+    <p class="health-axis"><span>${escape(axisStart)}</span><span>${escape(end.slice(5))}</span></p></section>`;
 }
 
 function metricGrid(day) {
@@ -123,7 +145,7 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
       ${latest.note ? `<p class="health-note">${escape(latest.note)}</p>` : ""}
     </article>
     <section class="health-trends" aria-label="趋势"><div class="health-range">${rangeLink("7d", "7 天")}${rangeLink("30d", "30 天")}</div>
-      <div class="health-charts">${CHARTS.map((item) => chart(windowDays, item)).join("")}</div>
+      <div class="health-charts">${CHARTS.map((item) => chart(windowDays, item, end, selected)).join("")}</div>
       <p class="health-footnote">趋势以北京时间今天（${escape(end)}）往前 ${selected === "30d" ? "30" : "7"} 个日历日。空缺的日期不连线。</p>
     </section>
     <section class="health-log" aria-label="日报"><h2>日报</h2>${[...days].reverse().map((day, index) => dayItem(day, index === 0)).join("")}</section>`

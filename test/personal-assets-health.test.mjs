@@ -67,6 +67,11 @@ test("health days upsert by date, keep nulls, and can be removed", async (t) => 
   assert.deepEqual((await readHealthDays({ stateDir: dir })).map((day) => day.date), ["2099-01-02"]);
   const missing = await deleteHealthDays({ stateDir: dir, dates: ["2099-01-01"] });
   assert.equal(missing.deleted, 0);
+  await upsertHealthDays({
+    stateDir: dir,
+    records: ["01", "02", "03", "04"].map((day, index) => ({ date: `2099-03-${day}`, steps: index + 1 }))
+  });
+  assert.deepEqual((await readHealthDays({ stateDir: dir, limit: 2 })).map((day) => day.date), ["2099-03-03", "2099-03-04"]);
 });
 
 test("the health page renders trends, escapes the note, and follows the shell", () => {
@@ -87,6 +92,21 @@ test("the health page renders trends, escapes the note, and follows the shell", 
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>alert\(1\)/);
   assert.match(html, /多睡一会儿。/);
+  const gapped = personalHealthHtml({
+    today: "2099-01-07",
+    range: "7d",
+    days: [
+      { date: "2099-01-01", steps: 1000 },
+      { date: "2099-01-02", steps: 1100 },
+      { date: "2099-01-03", steps: null },
+      { date: "2099-01-07", steps: 9000 }
+    ]
+  });
+  const stepsChart = gapped.match(/<section class="health-chart">[\s\S]*?<\/section>/)[0];
+  assert.equal(stepsChart.match(/<polyline /g).length, 1);
+  assert.equal(stepsChart.match(/<circle /g).length, 3);
+  assert.match(stepsChart, /<circle cx="60.0" cy="[^"]+" r="2.6"><title>2099-01-02 /);
+  assert.doesNotMatch(stepsChart, /<polyline points="[^"]*310\.0/);
   const empty = personalHealthHtml({ days: [], today: "2099-01-02" });
   assert.match(empty, /还没有健康日报/);
   assert.equal(empty.match(/aria-current="page"/g).length, 1);

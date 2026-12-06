@@ -245,7 +245,7 @@ export async function readHealthDays({ stateDir, limit = 4_000 } = {}) {
   const cap = Number.isInteger(limit) && limit > 0 && limit <= 4_000 ? limit : 4_000;
   const days = await withDatabase(stateDir, { create: false }, (db) => {
     db.exec(schema);
-    return db.prepare(`SELECT date,${HEALTH_COLUMNS.join(",")},updated_at FROM daily ORDER BY date ASC LIMIT ?`).all(cap).map(recordFromRow);
+    return db.prepare(`SELECT date,${HEALTH_COLUMNS.join(",")},updated_at FROM daily ORDER BY date DESC LIMIT ?`).all(cap).map(recordFromRow).reverse();
   });
   return days || [];
 }
