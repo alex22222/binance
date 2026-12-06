@@ -80,6 +80,7 @@ function sessionRequestAuthorized(request, config, nowMs) {
 
 export function dashboardAllowedOrigins({ host, port, environment = process.env }) {
   const origins = new Set([`http://${host}:${port}`]);
+  if (host === "127.0.0.1") origins.add(`http://localhost:${port}`);
   for (const origin of String(environment.DASHBOARD_PUBLIC_ORIGIN || "").split(",")) {
     const normalized = origin.trim().replace(/\/$/, "");
     if (normalized) origins.add(normalized);

@@ -269,3 +269,15 @@ test("password attempts share a limit across the login form and HTTP Basic reads
   assert.equal((await basic("fixture-password")).status, 429);
   assert.equal((await request("/api/health/daily", { headers: { cookie } })).status, 200);
 });
+
+test("localhost can sign in and out on the dashboard port", async (t) => {
+  const { request, origin } = await startDashboard(t);
+  const localhost = new URL(origin);
+  localhost.hostname = "localhost";
+  const headers = { origin: localhost.origin };
+  const body = new URLSearchParams({ username: "fixture-user", password: "fixture-password" });
+  assert.equal((await request("/login", { method: "POST", headers, body })).status, 303);
+  assert.equal((await request("/logout", { method: "POST", headers })).status, 303);
+  localhost.port = localhost.port === "12345" ? "12346" : "12345";
+  assert.equal((await request("/login", { method: "POST", headers: { origin: localhost.origin }, body })).status, 403);
+});
