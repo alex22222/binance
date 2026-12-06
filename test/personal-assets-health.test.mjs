@@ -112,6 +112,23 @@ test("the health page renders trends, escapes the note, and follows the shell", 
   assert.equal(empty.match(/aria-current="page"/g).length, 1);
 });
 
+test("daily summary uses the latest day while the charts date their last observation", () => {
+  const html = personalHealthHtml({
+    today: "2099-01-03", days: [
+      { date: "2099-01-01", resting_hr: 61 },
+      { date: "2099-01-02", weight_kg: 71.2 },
+      { date: "2099-01-03", steps: 0 }
+    ]
+  });
+  assert.doesNotMatch(html, /Apple Health 按北京时间一天一条/);
+  const summary = html.match(/<dl class="health-summary">([\s\S]*?)<\/dl>/)[1];
+  assert.match(summary, /<dt>步数<\/dt><dd><b>0<\/b> 步/);
+  assert.match(summary, /<dt>静息心率<\/dt><dd>—/);
+  assert.match(html, /61 bpm<\/strong><time datetime="2099-01-01">/);
+  assert.match(html, /<dt>体重<\/dt><dd>71.2 kg/);
+  assert.doesNotMatch(html, /无数值|<details class="health-day" open>/);
+});
+
 test("health writes require the ingest token, reads require login, and /health stays the probe", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "personal-health-http-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
