@@ -191,6 +191,12 @@ Open `http://127.0.0.1:4173`. It refreshes every three seconds and shows the bot
 
 Approving or rejecting from the dashboard writes a new immutable decision under `state/approval-decisions/`; it never edits `state/bot-state.json`. The bot consumes that exact decision on its next cycle. Before an approved swap is submitted it rechecks the wallet, emergency stop, position state, trend/exit trigger, executable quote, quote drift, cost coverage, and token audit. An expired, mismatched, reused, or materially changed approval fails closed without broadcasting.
 
+## Private health daily report
+
+Open the dashboard’s **个人健康** link or visit `/health/daily`. The report shows the most recent Beijing-calendar day, 7- or 30-day trends, and daily history. Configure `DASHBOARD_USERNAME` and `DASHBOARD_PASSWORD` in the dashboard process environment for browser sign-in or HTTP Basic reads. When serving the health routes through an HTTPS proxy, set `DASHBOARD_PUBLIC_ORIGIN` to the public origin for login and logout forms. The existing control dashboard remains loopback-only.
+
+The ingest client uses a separate `HEALTH_INGEST_TOKEN`. Send a JSON record or array to `POST /api/health/daily` with `Authorization: Bearer <token>`. Records replace the same calendar date. Delete specific dates with `DELETE /api/health/daily` and a JSON object containing a `dates` array. Reads from `GET /api/health/daily` require dashboard credentials or a signed session. The SQLite file is `personal-health.sqlite` under `PERSONAL_ASSETS_DIR` (default `state/`). The health store uses Node’s built-in `node:sqlite`; Node 24 is supported.
+
 ## Reliability controls
 
 Wallet session expiry fails closed. The bot records `EXPIRED`, suppresses repeated alerts for the same outage, preserves positions and pending orders, and resumes monitoring automatically after the operator signs in again. It never attempts to automate QR login.

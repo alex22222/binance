@@ -131,7 +131,7 @@ export function liveDashboardHtml() {
 <body>
   <header>
     <div class="shell nav">
-      <div class="brand"><span class="mark">A</span><span>Agentic Wallet</span></div>
+      <div class="brand"><span class="mark">A</span><span>Agentic Wallet</span><a class="badge" href="/health/daily">个人健康</a></div>
       <div class="nav-info"><div class="top-stats"><span class="top-stat"><span>盈亏</span><strong class="green" id="realizedPnl">—</strong></span><span class="top-stat"><span>日亏余量</span><strong id="dailyLossRemaining">—</strong></span><span class="top-stat"><span>单笔上限</span><strong id="maxTrade">—</strong></span></div><div class="badges"><span class="badge" id="mode"></span><span class="badge" id="health"><span class="dot"></span><span></span></span><div class="control-actions"><button class="control-button stop" id="stopButton" type="button">停机</button><button class="control-button resume" id="resumeButton" type="button" hidden>恢复</button></div></div></div>
     </div>
   </header>

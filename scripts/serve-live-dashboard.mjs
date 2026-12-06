@@ -8,11 +8,13 @@ import { liveDashboardHtml } from "../src/live-dashboard-html.mjs";
 import { activateEmergencyStop, clearEmergencyStop } from "../src/reliability.mjs";
 import { createTracer } from "../src/trace.mjs";
 import { approvalDecisionStatus, recordApprovalDecision } from "../src/approvals.mjs";
+import { createHealthRouter } from "../src/health-routes.mjs";
 
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const configPath = resolve(projectRoot, process.env.BOT_CONFIG || "config.json");
 const host = "127.0.0.1";
 const port = Number(process.env.DASHBOARD_PORT || 4173);
+const routeHealth = createHealthRouter({ host, port, stateDir: resolve(projectRoot, process.env.PERSONAL_ASSETS_DIR || "state") });
 
 async function loadConfig() {
   return JSON.parse(await readFile(configPath, "utf8"));
@@ -52,6 +54,7 @@ function requireLocalOrigin(request) {
 
 const server = createServer(async (request, response) => {
   try {
+    if (await routeHealth(request, response)) return;
     if (request.method === "GET" && request.url === "/") {
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
