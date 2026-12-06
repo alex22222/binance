@@ -84,8 +84,21 @@ function sessionRequestAuthorized(request, config, nowMs) {
   );
 }
 
+// POST/DELETE /api/health/daily is not a Dashboard session. The route handler
+// checks Authorization: Bearer and always finishes that response itself.
+export function healthIngestGate(request) {
+  if (!request || (request.method !== "POST" && request.method !== "DELETE")) return false;
+  if (typeof request.url !== "string" || request.url.length > 2048) return false;
+  try {
+    return new URL(request.url, "http://localhost").pathname === "/api/health/daily";
+  } catch {
+    return false;
+  }
+}
+
 export function dashboardRequestAuthorized(request, config, nowMs = Date.now()) {
   if (!config.enabled) return true;
+  if (healthIngestGate(request)) return true;
   return (
     basicRequestAuthorized(request, config) ||
     sessionRequestAuthorized(request, config, nowMs)

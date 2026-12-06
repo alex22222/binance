@@ -64,6 +64,12 @@ HTTP Basic Auth is accepted only over the TLS reverse proxy. The Node dashboard
 continues to bind to loopback and rejects state-changing requests from origins
 other than loopback or the origins listed in `DASHBOARD_PUBLIC_ORIGIN`.
 
+## Personal health log
+
+`/health/daily` is Matt's private Apple Health log (one Beijing-calendar day per row). It is behind the same Dashboard login as the rest of the site. `GET /health` stays the authenticated process probe used by Caddy and is not this page.
+
+Writes are `POST /api/health/daily` with `Authorization: Bearer <token>` and a JSON object or an array of objects. The same header on `DELETE /api/health/daily` removes dates. Put the token in a root-owned env file referenced only by the Dashboard service as `HEALTH_INGEST_TOKEN`. Do not commit it, and do not print it. Reading the log requires the Dashboard session; the ingest token cannot open other routes.
+
 ## Dashboard-only updates while the trading Bot is Live
 
 The Live identity and bounded renewal deliberately cover **all production

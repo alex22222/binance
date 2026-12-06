@@ -53,12 +53,12 @@ test("navigation leads with market overview and groups the wallet pages in one C
     const html = siteHeader(active);
     const links = [...html.matchAll(/<a href="([^"]+)"(?: aria-current="page"| class="[^"]*")*>([^<]+)<\/a>/g)]
       .map(([, href, label]) => [href, label]);
-    assert.deepEqual(links.slice(0, 4), [["/market", "市场总览"], ["/assets", "个人资产"], ["/operations", "运行总览"], ["/dashboard", "钱包总览"]], active);
+    assert.deepEqual(links.slice(0, 5), [["/market", "市场总览"], ["/assets", "个人资产"], ["/health/daily", "个人健康"], ["/operations", "运行总览"], ["/dashboard", "钱包总览"]], active);
     assert.match(html, /<a href="\/dashboard" aria-current="page">钱包总览<\/a>/, active);
     assert.equal(html.match(/aria-current="page"/g)?.length, 1, active);
   }
   const top = (html) => [...html.split("</nav>")[0].replace(/<div class="site-submenu">[\s\S]*?<\/div>/g, "").matchAll(/<a href="([^"]+)"[^>]*>|<summary>([^<]+)<\/summary>/g)].map(([, href, group]) => href || group);
-  assert.deepEqual(top(siteHeader("/assets")), ["/market", "/assets", "/operations", "智能钱包", "数字货币", "头脑风暴", "更多"]);
+  assert.deepEqual(top(siteHeader("/assets")), ["/market", "/assets", "/health/daily", "/operations", "智能钱包", "数字货币", "头脑风暴", "更多"]);
   const menu = siteHeader("/assets").match(/<details class="site-group"><summary>智能钱包<\/summary><div class="site-submenu">([\s\S]*?)<\/div><\/details>/)[1];
   assert.deepEqual([...menu.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].map(([, href, label]) => [href, label]),
     [["/dashboard", "钱包总览"], ["/agentic-wallet/okx", "OKX 钱包"], ["/strategies", "策略"], ["/reviews", "复盘"], ["/fund-manager", "基金经理"]]);
@@ -137,7 +137,7 @@ test("every page keeps the same gear menu beside its own actions", () => {
   const labels = (html) => [...menu(html).matchAll(/>([^<]+)</g)].map(([, label]) => label);
   const expected = ["导入资产", "只读同步", "自动更新", "固定支出", "结单密码", "导出备份", "深色模式", "退出登录"];
   const canonical = menu(siteHeader("/market"));
-  for (const active of ["/", "/market", "/assets", "/crypto", "/dashboard", "/agentic-wallet/okx", "/strategies", "/reviews", "/fund-manager", "/operations"]) {
+  for (const active of ["/", "/market", "/assets", "/health/daily", "/crypto", "/dashboard", "/agentic-wallet/okx", "/strategies", "/reviews", "/fund-manager", "/operations"]) {
     const html = siteHeader(active);
     assert.equal(menu(html), canonical, active);
     assert.deepEqual(labels(html), expected, active);
