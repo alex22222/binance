@@ -22,6 +22,7 @@ import { agenticWalletHtml } from "./agentic-wallet-html.mjs";
 import { readDashboardSafety, safetyStatusHtml, safetyRenewal } from "./dashboard-safety.mjs";
 import { liveDashboardHtml } from "./live-dashboard-html.mjs";
 import { THEME_COOKIE, safeReturnPath, themeFromCookie } from "./site-shell.mjs";
+import { handlePersonalHealthRequest } from "./personal-health.mjs";
 
 const sourceFile = (name) => fileURLToPath(new URL(name, import.meta.url));
 const files = new Map([
@@ -374,6 +375,7 @@ export async function handlePersonalAssetsRequest({ request, response, stateDir,
   const url = new URL(request.url, "http://localhost");
   const path = url.pathname;
   const theme = themeFromCookie(request.headers.cookie);
+  if (await handlePersonalHealthRequest({ request, response, url, stateDir, theme })) return true;
   if (path === "/api/dashboard-safety") {
     if (request.method !== "GET") { json(response, { error: "安全状态仅支持读取。" }, 405); return true; }
     const safety = await readDashboardSafety({ stateDir });

@@ -11,6 +11,7 @@ const LAB_GROUP = "头脑风暴";
 export const SITE_NAV = Object.freeze([
   ["/market", "市场总览"],
   ["/assets", "个人资产"],
+  ["/health/daily", "个人健康"],
   // Top-level: system health must be one click away from every page.
   ["/operations", "运行总览"],
   ["/dashboard", "钱包总览", WALLET_GROUP],

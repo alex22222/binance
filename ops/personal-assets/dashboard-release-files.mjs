@@ -7,7 +7,8 @@ export const hookModules = [
   "market-overview.mjs", "market-overview-html.mjs", "digital-currency-html.mjs", "okx-agentic-status.mjs",
   "okx-agentic-html.mjs", "agentic-wallet-overview.mjs", "agentic-wallet-html.mjs", "agentic-wallet-client.mjs",
   "strategy-research.mjs", "strategy-lab-html.mjs", "strategy-daily.mjs", "fund-manager-html.mjs",
-  "okx-desk-ledger.mjs", "okx-desk-html.mjs", "personal-assets-history.mjs", "personal-assets-insights.mjs"
+  "okx-desk-ledger.mjs", "okx-desk-html.mjs", "personal-assets-history.mjs", "personal-assets-insights.mjs",
+  "personal-health.mjs", "personal-health-html.mjs", "dashboard-auth.mjs"
 ];
 
 export const releaseFiles = [
