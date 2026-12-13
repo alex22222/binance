@@ -1,4 +1,4 @@
-import { PLATFORMS, CURRENCIES, CATEGORIES, CORE_CASH_GROUPS, LOOK_THROUGH_TOLERANCE, emptyPortfolio, entryIdentity, validatePortfolio, summarize, parseCsv, csvTemplate, extractOcrCandidates, detectCurrency } from "./core.mjs";
+import { PLATFORMS, CURRENCIES, CATEGORIES, CORE_CASH_GROUPS, LOOK_THROUGH_TOLERANCE, emptyPortfolio, entryIdentity, validatePortfolio, summarize, parseCsv, csvTemplate, extractOcrCandidates, detectCurrency, assetViewFromSearch, portfolioCoverage, portfolioRisk, assetSleeve } from "./core.mjs";
 
 const $ = (id) => document.getElementById(id);
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
@@ -15,7 +15,7 @@ const displayCurrencyKey = "personal-assets-display-currency";
 let displayCurrency = "CNY";
 try { const stored = window.localStorage.getItem(displayCurrencyKey); if (["CNY", "USD", "HKD"].includes(stored)) displayCurrency = stored; } catch {}
 let state = null;
-let page = "overview";
+let page = assetViewFromSearch(location.search || "");
 let historyRange = "all";
 let historyComparisonOpen = false;
 let categoryFilter = "all";
@@ -23,7 +23,6 @@ let platformFilter = "all";
 let hidden = false;
 let saving = false;
 let loading = false;
-let loggedOut = false;
 let conflict = false;
 let loadFailed = false;
 let modal = null;
@@ -72,6 +71,25 @@ let fundEditingId = null;
 let stockPnlDraft = null;
 
 function portfolio() { return state?.portfolio ?? emptyPortfolio(); }
+function syncPageAddress() {
+  if (typeof history !== "undefined" && assetViewFromSearch(location.search || "") !== page) {
+    const url = new URL(location.href || `/assets${location.search || ""}`, location.origin);
+    url.searchParams.set("view", page);
+    history.pushState(null, "", url.pathname + url.search + url.hash);
+  }
+  const theme = document.querySelector?.("a.site-theme");
+  if (theme) {
+    const target = new URL(theme.href, location.origin);
+    target.searchParams.set("next", `/assets?view=${page}`);
+    theme.href = target.pathname + target.search;
+  }
+}
+function consumeAssetToolAddress() {
+  if (typeof history === "undefined") return;
+  const url = new URL(location.href || `/assets${location.search || ""}`, location.origin);
+  url.searchParams.delete("settings");
+  history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
 function refreshTime() { return state?.refreshSchedule?.status === "unavailable" ? "待核实" : state?.refreshSchedule?.time || "07:00"; }
 function number(value, decimals = 2) { return hidden ? "••••••" : value === null || value === undefined ? "—" : value.toLocaleString("zh-CN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }); }
 function displayValue(value) {
@@ -487,6 +505,44 @@ async function readResponse(response) {
   if (!data || !Number.isSafeInteger(data.revision) || !Array.isArray(data.snapshots)) throw new Error("资产数据格式不正确，未替换当前记录。");
   return { ...data, portfolio: validatePortfolio(data.portfolio) };
 }
+function requestedAssetTool() {
+  const match = /(?:^|[?&])settings=(import|sync|export|logout)(?:&|$)/.exec(location.search || "");
+  return match ? match[1] : "";
+}
+let assetToolOpened = false;
+let loggingOut = false;
+let loggedOut = false;
+async function logOff() {
+  if (loggingOut) return;
+  loggingOut = true;
+  try {
+    const response = await fetch("/logout", { method: "POST", mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error" });
+    if (!response.ok) throw new Error("Logout failed");
+    loggedOut = true;
+    state = null;
+    location.replace("/login");
+  } catch {
+    loggingOut = false;
+    showError("退出登录未完成，请重试。");
+  }
+}
+async function openRequestedAssetTool() {
+  if (assetToolOpened) return;
+  const tool = requestedAssetTool();
+  if (!tool) return;
+  if (tool === "logout") {
+    assetToolOpened = true;
+    try { consumeAssetToolAddress(); } catch {}
+    await logOff();
+    return;
+  }
+  if (modal || !state) return;
+  assetToolOpened = true;
+  try { consumeAssetToolAddress(); } catch {}
+  if (tool === "import") openImport();
+  else if (tool === "export") openExport();
+  else await openSync();
+}
 async function load() {
   if (saving || loading || loggedOut) return;
   loading = true;
@@ -501,6 +557,7 @@ async function load() {
     $("asset-error").hidden = true;
     if (modal) showError("最新数据已载入，当前草稿已保留。请核对后再保存。");
     render();
+    await openRequestedAssetTool();
     if (!modal && !syncCallbackHandled && /[?&]sync=futu-(?:authorized|error)(?:&|$)/.test(location.search || "")) {
       syncCallbackHandled = true;
       await openSync();
@@ -510,6 +567,7 @@ async function load() {
   } catch (error) {
     if (loggedOut) return;
     loadFailed = true;
+    if (requestedAssetTool() === "logout") { await openRequestedAssetTool(); return; }
     if (!state) $("asset-content").innerHTML = '<section class="panel empty"><h3>资产暂时无法载入</h3><p>未能读取已保存的数据，请重试。此处不会用空资产替代读取失败。</p><button class="button" data-action="reload">重新载入</button><a class="button quiet" href="/login">重新登录</a></section>';
     showError(errorText(error));
   } finally { loading = false; syncBusy(); }
@@ -589,15 +647,24 @@ function sleevePanel(summary) {
   const mix = core.value > 0 && !hidden ? `<p class="muted small">现金类 ${percentage(cash, core.value)} · BTC 与指数 ${percentage(core.value - cash, core.value)}（占核心）</p>` : "";
   return `<section class="panel sleeve-panel" aria-label="核心与卫星">${head}${meter}${legend}${status}<div class="sleeve-columns">${column("核心内部构成 · 占核心", core, mix)}${column("卫星构成 · 占卫星", satellite)}${unassigned.groups.length ? column("待拆分 · 占待拆分", unassigned) : ""}</div>${rules}</section>`;
 }
+function coveragePanel(summary) {
+  const coverage = portfolioCoverage(state, summary);
+  const dated = coverage.dates.from ? `${coverage.dates.from} — ${coverage.dates.to}` : "原始估值日期未核实";
+  return `<section class="panel" aria-label="组合表现与覆盖" style="margin-bottom:20px"><div class="section-head"><div><h2>组合表现与覆盖</h2><span class="muted small">报告币种 ${displayCurrency} · 已计入估值，不是已对账净值</span></div><a href="/assets?view=holdings">核对账户与来源 →</a></div><p>已核算估值 <strong class="num">${displayCurrency} ${displayAmount(coverage.countedAmount)}</strong> · 已对账金额 <strong>未建立凭证链</strong></p><p class="muted small">估值日期范围：${hidden ? "已隐藏" : escape(dated)}${coverage.unknownDateCount ? ` · ${coverage.unknownDateCount} 条仅有读取/导入日期，不能视为原始时点` : ""}。确认账户归属不等于完成结单对账。</p><p class="muted small">${coverage.accounts.filter(row => row.amount !== null).length} 个账户有已核算部分 · ${coverage.accounts.filter(row => row.stale).length} 个账户含陈旧/失败来源 · ${coverage.accounts.filter(row => row.partial && !row.empty).length} 个账户含部分估值 · ${coverage.missingFxCount} 条缺汇率 · ${coverage.missingPrices.length} 项明确缺价${coverage.missingPricesUnknown ? "，另有来源未提供完整缺价明细" : ""}。</p><p class="notice">暂不计算组合收益、TWR/MWR 或超额收益：尚未确定试点账户与完整结单周期，现金流、费用及覆盖更正未逐项对平。没有金额覆盖率：未知金额不在分母中冒充“全资产”。</p>${hidden ? '<p class="muted small">隐私模式已隐藏账户、原币待复核金额和缺价数量。</p>' : `<details><summary>纳入账户、人工待复核及缺价来源</summary><div class="table-scroll"><table><thead><tr><th>账户</th><th>已核算 ${displayCurrency}</th><th>状态 / 日期</th></tr></thead><tbody>${coverage.accounts.map(row => `<tr><td>${escape(row.name)} · ${escape(row.platform)}</td><td class="num">${row.amount === null ? "未核算，不记零" : displayAmount(row.amount)}</td><td>${row.pending ? "人工待复核 · 不计入" : row.empty ? "尚未接入或录入" : [row.stale ? "陈旧/失败" : "沿用来源时点", row.partial ? "部分估值" : "非对账证明"].join(" · ")}<br>${escape(row.dates[0] || "日期未核实")}</td></tr>`).join("")}</tbody></table></div><p class="muted small">人工待复核原币：${Object.entries(coverage.pendingAmounts).map(([currency, value]) => `${escape(currency)} ${number(value)}`).join(" · ") || "尚无所选口径金额"}</p>${coverage.missingPrices.map(row => `<p class="muted small">${escape(row.accountName)} · ${escape(row.name || row.symbol || "未识别资产")} · 数量 ${escape(row.quantity ?? "未提供")} · ${escape(row.reason || "缺少可核验价格")}</p>`).join("")}</details>`}</section>`;
+}
+function riskExposurePanel(summary) {
+  const risk = portfolioRisk(portfolio(), summary, assetSleeve);
+  return `<section class="panel" aria-label="底层风险与托管分层" style="margin-bottom:20px"><h2>底层风险与托管分层</h2><p class="muted small">仅归并已计入且明确识别的记录；名称识别不是发行人穿透凭证。“核心”是配置标签，不代表低风险。账户总额与持仓不重复计入。</p>${hidden ? '<p class="muted small">风险金额、账户及产品身份已隐藏。</p>' : risk.clusters.map(group => `<details><summary>${escape(group.name)} · ${displayCurrency} ${displayAmount(group.amount)}</summary>${group.rows.map(row => `<p class="small">${escape(row.platform)} / ${escape(row.accountName)} · ${escape(row.name)} · ${displayCurrency} ${displayAmount(row.amount)} · ${escape(row.asOf)}${row.tokenized ? " · 代币化/链上身份保留：另有发行人、链、分红、跟踪及折溢价风险" : ""}</p>`).join("")}</details>`).join("") || '<p class="muted small">尚无可核算风险记录。</p>'}<p class="notice small">衍生品名义多头／名义空头／保证金／杠杆／强平价：未核实。账户净权益不是名义敞口，不从净额倒推杠杆。链与发行人资料未提供时不补猜。</p><details><summary>只读假设场景（不调仓）</summary><p class="small">明确分类股票/ETF 下跌 20%：已覆盖部分估值影响 ${displayCurrency} ${displayAmount(risk.equityDown20PctImpact)}。</p><p class="muted small">${escape(risk.scenarioScope)} 汇率敏感度、赎回或报价受阻场景因底层持仓及流动性证据不足，暂不量化；稳定币不等于无风险现金。</p></details></section>`;
+}
 function renderOverview(summary) {
   const initial = !portfolio().accounts.some(accountHasRecords);
-  return `<div class="overview-distributions">${assetTypesPanel(summary)}<section class="panel" aria-label="平台分布"><div class="section-head"><h2>平台分布</h2><span class="pill">按已核算 ${displayCurrency}</span></div>${distribution(summary.byPlatform, positiveGroupTotal(summary.byPlatform))}</section></div>
+  return `${coveragePanel(summary)}<div class="overview-distributions">${assetTypesPanel(summary)}<section class="panel" aria-label="平台分布"><div class="section-head"><h2>平台分布</h2><span class="pill">按已核算 ${displayCurrency}</span></div>${distribution(summary.byPlatform, positiveGroupTotal(summary.byPlatform))}</section></div>
   ${sleevePanel(summary)}${displayCurrency !== "CNY" && displayValue(1) === null ? `<div class="notice">${displayCurrency}/CNY 自动汇率暂不可用，总额待换算。可切回 CNY 查看人民币金额。</div>` : ""}${summary.missing.length ? `<div class="notice">${displayCurrency} 合计仅覆盖已完成换算的记录，其余资产见原币参考。缺汇率记录和待确认账户均未计入总额与分布。</div>` : ""}${partialValuationNotice()}${pendingAccountsPanel()}
   ${platformAtlas(summary)}
   <details class="source-details"><summary>数据更新与来源 <span>每天 ${escape(refreshTime())} · 汇率、连接状态与基金估值明细</span></summary><div class="source-details-body">${originalCurrencyPanel()}${syncCoveragePanel()}${fundValuationPanel()}</div></details>${initial ? '<div class="notice">从一个真实数字开始：可先录入账户总额，也可导入截图或 CSV。</div>' : ""}`;
 }
 function renderPnl(summary) {
-  return `<section class="panel" aria-label="盈亏"><div class="section-head"><div><h2>盈亏</h2><span class="muted small">已记录的持仓浮动盈亏 · 非完整投资收益</span></div><div class="type-controls">${displayCurrencyControl()}${privacyToggle()}</div></div>${stockPnlPanel(summary)}</section>`;
+  return `<section class="panel" aria-label="盈亏"><div class="section-head"><div><h2>持仓浮动盈亏</h2><span class="muted small">已记录的持仓浮动盈亏 · 非完整投资收益</span></div><div class="type-controls">${displayCurrencyControl()}${privacyToggle()}</div></div>${stockPnlPanel(summary)}</section>`;
 }
 function renderHoldings(summary) {
   const included = new Set(summary.included.map((entry) => entry.id));
@@ -613,7 +680,7 @@ function renderHoldings(summary) {
   }).join("") || '<section class="panel empty"><h3>此资产类型暂无记录</h3><p>可恢复全部资产类型，或在录入时选择相应类型。</p><button class="button" data-action="clear-category">恢复全部资产</button></section>'}</div><p class="footnote">账户总额和持仓明细都会保留；只有所选口径计入总资产。待确认账户切换统计口径仍不会纳入合计，需通过“编辑账户”核对平台和确认状态。持仓金额填写当前市值，不填写持仓数量；现金欠额可填负数，按原币冲减总额。</p>`;
 }
 function renderAnalysis(summary) {
-  return `${partialValuationNotice()}<div class="charts">${[["资产类型", summary.byCategory], ["平台分布", summary.byPlatform], ["估值币种分布", summary.byCurrency]].map(([title, groups]) => `<section class="panel${title === "资产类型" ? " type-chart-panel" : ""}"><h2>${title}</h2><p class="muted small">${title === "估值币种分布" ? "按记录的估值 / 报表币种分类，未穿透底层资产" : title === "资产类型" ? `按已核算资产折合 ${displayCurrency} · 点击类型查看明细` : `按已核算资产折合 ${displayCurrency}`}</p>${title === "资产类型" ? assetTypeChart(summary) : distribution(groups, positiveGroupTotal(groups))}</section>`).join("")}</div>${assetTypeGuide()}<div class="columns"><section class="panel"><h2>分布与新鲜度</h2>${insights(summary)}</section><section class="panel"><div class="section-head"><h2>自动汇率与核算范围</h2><button class="button small" data-action="rates">汇率详情</button></div><p class="muted small">${escape(fxStatusText())}</p>${fxNotes()}${rateTable()}</section></div><p class="footnote">分布描述已录入资产的组成。币种按估值 / 报表币种列示，未穿透底层持仓，不代表实际外汇敞口。账户总额未拆分时类别可保留为“未分类”；需要类别分析时可录入持仓并切换统计口径。负现金按原币冲减总额一次；其他未录入负债不在此计算。这里不计算投资收益。</p>`;
+  return `${riskExposurePanel(summary)}${partialValuationNotice()}<div class="charts">${[["资产类型", summary.byCategory], ["平台分布", summary.byPlatform], ["估值币种分布", summary.byCurrency]].map(([title, groups]) => `<section class="panel${title === "资产类型" ? " type-chart-panel" : ""}"><h2>${title}</h2><p class="muted small">${title === "估值币种分布" ? "按记录的估值 / 报表币种分类，未穿透底层资产" : title === "资产类型" ? `按已核算资产折合 ${displayCurrency} · 点击类型查看明细` : `按已核算资产折合 ${displayCurrency}`}</p>${title === "资产类型" ? assetTypeChart(summary) : distribution(groups, positiveGroupTotal(groups))}</section>`).join("")}</div>${assetTypeGuide()}<div class="columns"><section class="panel"><h2>分布与新鲜度</h2>${insights(summary)}</section><section class="panel"><div class="section-head"><h2>自动汇率与核算范围</h2><button class="button small" data-action="rates">汇率详情</button></div><p class="muted small">${escape(fxStatusText())}</p>${fxNotes()}${rateTable()}</section></div><p class="footnote">分布描述已录入资产的组成。币种按估值 / 报表币种列示，未穿透底层持仓，不代表实际外汇敞口。账户总额未拆分时类别可保留为“未分类”；需要类别分析时可录入持仓并切换统计口径。负现金按原币冲减总额一次；其他未录入负债不在此计算。这里不计算投资收益。</p>`;
 }
 function historySnapshots() {
   const cutoff = historyRange === "all" ? -Infinity : Date.parse(`${currentDate()}T00:00:00+08:00`) - (Number(historyRange) - 1) * 86400000;
@@ -692,7 +759,7 @@ function renderHistoryChart() {
   const delta = previous ? `CNY ${signed(change)}${previous.total > 0 ? ` <small>(${signed(change / previous.total * 100)}%)</small>` : ""}` : "—";
   const comparison = previous ? `与 ${dateTime(previous.at)} 快照相比${previous.missing || last.missing ? " · 部分估值" : ""}` : "暂无昨日有效快照";
   const expanded = Boolean(previous && historyComparisonOpen && state.historyComparison?.key === `${previous.id}|${last.id}`);
-  const metric = `<span class="metric-label">与昨日对比</span><strong class="num">${delta}</strong>`;
+  const metric = `<span class="metric-label">与昨日对比 · 资产估值变化</span><strong class="num">${delta}</strong>`;
   const summary = `<div class="history-summary"><div><span class="metric-label">最新快照估值</span><strong class="num">CNY ${number(last.total)}</strong><small class="muted">${escape(dateTime(last.at))}</small></div><div>${previous ? `<button type="button" id="history-comparison-toggle" class="history-comparison-toggle" data-action="history-comparison" aria-expanded="${expanded}" aria-controls="history-comparison-details">${metric}<span class="comparison-hint">${expanded ? "收起" : "展开"}资产变化 ${expanded ? "⌃" : "⌄"}</span></button>` : metric}<small class="muted">${escape(comparison)} · 非投资收益</small></div></div>${expanded ? renderHistoryComparison() : ""}`;
   const minimum = Math.min(...values.map(snapshot => snapshot.total));
   const maximum = Math.max(...values.map(snapshot => snapshot.total));
@@ -727,31 +794,9 @@ function privacyToggle() {
     ? eyeIcon('<path d="M3 3l18 18"/><path d="M10.6 5.1A9.9 9.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>')
     : eyeIcon('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>')}</button>`;
 }
-function setSettingsOpen(open) {
-  $("settings-panel").hidden = !open;
-  $("settings-toggle").setAttribute("aria-expanded", String(open));
-}
-async function logOff(button) {
-  button.disabled = true;
-  try {
-    const response = await fetch("/logout", { method: "POST", mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error" });
-    if (!response.ok) throw new Error("Logout failed");
-    loggedOut = true;
-    closeDialog();
-    state = null;
-    draft = null;
-    syncState = null;
-    $("asset-content").innerHTML = "";
-    $("dialog-body").innerHTML = "";
-    $("dialog-footer").innerHTML = "";
-    location.replace("/login");
-  } catch {
-    button.disabled = false;
-    showError("退出登录未完成，请重试。");
-  }
-}
 function render() {
   if (!state || loggedOut) return;
+  syncPageAddress();
   const summary = summarize(portfolio());
   document.querySelectorAll("[data-page]").forEach((button) => { if (button.dataset.page === page) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
   $("asset-content").innerHTML = `${loadFailed ? '<div class="notice error">最近一次重新载入失败，以下仍为上次读取的资产记录。</div>' : ""}${page === "overview" ? renderOverview(summary) : page === "pnl" ? renderPnl(summary) : page === "holdings" ? renderHoldings(summary) : page === "analysis" ? renderAnalysis(summary) : renderHistory()}`;
@@ -1234,21 +1279,7 @@ function rerenderDialog() {
 }
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("button");
-  if (button?.id === "settings-toggle") { setSettingsOpen($("settings-panel").hidden); return; }
-  // Any other click, including choosing a menu item, closes the settings menu.
-  if (!$("settings-panel").hidden) setSettingsOpen(false);
   if (!button || button.disabled) return;
-  if (button.id === "theme-toggle") {
-    const theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem("hq-theme", theme);
-      localStorage.setItem("assets-theme", theme);
-      document.cookie = `hq-theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax`;
-    } catch {}
-    syncThemeToggle();
-    return;
-  }
   if (button.id === "privacy-toggle") {
     hidden = !hidden;
     render();
@@ -1260,8 +1291,7 @@ document.addEventListener("click", async (event) => {
   const action = button.dataset.action;
   if (action === "display-currency") { await changeDisplayCurrency(button.dataset.currency); return; }
   if (!action || saving) return;
-  if (action === "logout") await logOff(button);
-  else if (action === "close-dialog") closeDialog();
+  if (action === "close-dialog") closeDialog();
   else if (action === "history-range" && ["7", "30", "all"].includes(button.dataset.range)) { historyRange = button.dataset.range; render(); $(`history-range-${historyRange}`)?.focus(); }
   else if (action === "history-comparison") await toggleHistoryComparison();
   else if (action === "reload") await load();
@@ -1388,23 +1418,13 @@ document.addEventListener("submit", async (event) => {
   else if (event.target.id === "sync-binanceagentic-form") await connectWallet("binanceagentic");
   else if (event.target.id === "sync-okxagentic-form") await connectWallet("okxagentic");
 });
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || $("settings-panel").hidden) return;
-  setSettingsOpen(false);
-  $("settings-toggle").focus();
-});
 $("asset-dialog").addEventListener("cancel", (event) => { event.preventDefault(); closeDialog(); });
 window.addEventListener("pageshow", (event) => { if (event.persisted) { void load(); } });
 window.addEventListener("pagehide", () => { clearOcr(); clearSyncSecrets(); });
+window.addEventListener("popstate", () => { page = assetViewFromSearch(location.search || ""); render(); });
 setInterval(async () => {
   if (!state || saving || loading || modal || conflict || document.visibilityState === "hidden") return;
   await load();
 }, 24 * 60 * 60 * 1000);
-function syncThemeToggle() {
-  const light = document.documentElement.dataset.theme === "light";
-  $("theme-toggle-label").textContent = light ? "深色模式" : "明亮模式";
-  $("theme-toggle").setAttribute("aria-pressed", String(light));
-}
-syncThemeToggle();
 if (typeof matchMedia === "function") matchMedia("(max-width:600px)").addEventListener("change", startBubbleMotion);
 void load();

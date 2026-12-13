@@ -39,7 +39,7 @@ test("authenticated wallet overview keeps read requests read-only and draft writ
   for (const path of ["/dashboard", "/dashboard?wallet=okx", "/dashboard?view=execution"]) {
     assert.equal((await fetch(origin + path, { redirect: "manual" })).status, 303);
   }
-  for (const path of ["/api/agentic-wallets", "/api/agentic-wallets/preferences"]) assert.equal((await fetch(origin + path)).status, 401);
+  for (const path of ["/api/agentic-wallets", "/api/agentic-wallets/preferences", "/api/dashboard-safety"]) assert.equal((await fetch(origin + path)).status, 401);
   const page = await fetch(origin + "/dashboard?wallet=okx", { headers });
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy"), /script-src 'nonce-/);
@@ -51,6 +51,12 @@ test("authenticated wallet overview keeps read requests read-only and draft writ
   assert.equal(first.wallets[0].assetsStatus, "MISSING");
   assert.equal(first.okxStatus.status, "MISSING");
   assert.equal(first.preferences.revision, 0);
+  const safetyResponse = await fetch(origin + "/api/dashboard-safety", { headers });
+  assert.equal(safetyResponse.headers.get("cache-control"), "no-store");
+  const safety = await safetyResponse.json();
+  assert.equal(safety.entry.status, "unknown");
+  assert.match(safety.html, /币安安全状态/);
+  for (const method of ["POST", "PUT", "DELETE"]) assert.equal((await fetch(origin + "/api/dashboard-safety", { headers, method })).status, 405);
   assert.equal((await readdir(directory)).length, 5, "GET never creates preferences, sync or runtime files");
   const body = JSON.stringify({ walletId: "okx", strategyId: "okx-pullback-second-wave", revision: 0 });
   const post = extra => fetch(origin + "/api/agentic-wallets/preferences", { method: "POST", headers: { ...headers, "Content-Type": "application/json", ...extra }, body });

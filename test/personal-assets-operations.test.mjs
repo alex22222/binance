@@ -26,6 +26,7 @@ function fakeSystem({ services = {}, timers = {}, extraTimers = [], fail = false
 function fakeFiles(extra = {}) {
   const files = {
     [renewalPath]: { schemaVersion: 1, strategyId: "weekly-etf-dual-momentum-defense", checkedAt: "2026-10-25T13:29:02.000Z", authorizationAllowed: true, entryControlsOpen: true, leaseExpiresAt: "2026-10-29T02:36:49.374Z", hardDeadline: "2026-11-21T04:00:49.002Z", autoRenewalState: "ACTIVE", reason: "VALID", generation: 0 },
+    [join(stateDir, "market-overview/latest.json")]: { assets: [{ symbol: "SPY", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" }] },
     [join(stateDir, "btc-radar/state.json")]: { lastRunAt: "2026-10-25T12:43:01.158Z" },
     [join(stateDir, "crypto/state.json")]: { lastRunAt: "2026-10-25T00:00:02.000Z" },
     [join(stateDir, "trade-reviews/premarket/2026-10-22.json")]: { tradingDate: "2026-10-22" },
@@ -123,16 +124,18 @@ test("an unreadable systemd is reported instead of inventing run results", async
   assert.ok(result.tasks.every((task) => task.status === "missing"));
 });
 
-test("the page is server-rendered without script, escapes values and refreshes itself", async () => {
+test("the page is server-rendered with readonly safety polling, escapes values and refreshes itself", async () => {
   const result = await overview({ extraTimers: ["binance-x"] });
   result.tasks[0].dataNote = '<img src=x onerror="alert(1)">';
   result.tasks[0].label = "<b>续签</b>";
   const html = operationsHtml(result);
-  assert.doesNotMatch(html, /<script|<img src=x|<b>续签/);
+  assert.doesNotMatch(html, /<script(?! nonce=")|<img src=x|<b>续签/);
+  assert.equal(html.match(/<script\b/g)?.length, 1);
   assert.match(html, /&lt;b&gt;续签&lt;\/b&gt;/);
   assert.match(html, /<meta http-equiv="refresh" content="60">/);
-  assert.match(html, /<a href="\/operations" aria-current="page">运行总览<\/a>/);
-  assert.match(html, /服务器 19 个定时任务/);
+  assert.match(html, /<a href="\/operations" aria-current="page" class="site-ops">运行总览<\/a>/);
+  assert.match(html, /系统功能监控与维护 · 19 个定时任务/);
+  assert.match(html, /当前问题 · 0/);
   for (const group of ["市场总览", "交易与风控", "数字货币", "策略研究", "纸面模拟", "个人资产", "研究", "其他"]) assert.match(html, new RegExp(`<tr class="op-group"><th colspan="5">${group}</th>`));
   assert.match(html, /交易授权续签<\/h2><span class="op-pill ok">ACTIVE<\/span>/);
   assert.match(html, /2026-10-23 交易日/);
@@ -140,7 +143,58 @@ test("the page is server-rendered without script, escapes values and refreshes i
   assert.doesNotMatch(html, /\b0 分钟前|-\d+ 分钟/);
 });
 
-test("the overview routes serve HTML without script and a JSON view, and leave other paths alone", async () => {
+test("current issues surface failed auth and stale collection first", async () => {
+  const result = await overview({
+    services: { "binance-agentic-trade-review": { Result: "exit-code", ExecMainStatus: "1" } },
+    timers: { "binance-agentic-monthly-research": { LoadState: "not-found" } }
+  }, {
+    [renewalPath]: { schemaVersion: 1, strategyId: "weekly-etf-dual-momentum-defense", checkedAt: "2026-10-25T13:29:02.000Z", authorizationAllowed: false, entryControlsOpen: false, leaseExpiresAt: "2026-10-29T02:36:49.374Z", hardDeadline: "2026-11-21T04:00:49.002Z", autoRenewalState: "HALTED", reason: "STRATEGY_CONTROL_CHANGED", generation: 0 },
+    [join(stateDir, "turtle-paper/latest.json")]: { lastObservation: { sessionDate: "2026-10-19" } }
+  });
+  const html = operationsHtml(result);
+  assert.match(html, /当前问题 · [1-9]/);
+  assert.match(html, /aria-label="当前问题"/);
+  assert.match(html, /交易授权续签/);
+  assert.match(html, /STRATEGY_CONTROL_CHANGED|续签 HALTED/);
+  assert.match(html, /data-status="failed"/);
+  assert.match(html, /data-status="attention"/);
+  assert.match(html, /data-status="stale"/);
+  assert.match(html, /data-status="missing"/);
+  const issues = html.match(/<section class="op-issues"[\s\S]*?<\/section>/)[0];
+  assert.ok(issues.indexOf("交易授权续签") < issues.indexOf("月度研究"));
+  assert.match(issues, /href="\/dashboard\?view=execution#execution-status"/);
+  assert.match(issues, /任务成功，数据仍截至原时点/);
+  assert.match(issues, /href="\/strategies"/);
+});
+
+test("successful collectors never hide missing or stale valuation and market inputs", async () => {
+  const result = await overview({}, {
+    [join(stateDir, "market-overview/state.json")]: { lastRunAt: "2026-10-25T13:29:00Z" },
+    [join(stateDir, "market-overview/latest.json")]: { generatedAt: "2026-10-25T13:29:00Z", assets: [
+      { symbol: "SPY", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" },
+      { symbol: "BTC-USD", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-23T20:00:00Z", status: "CACHED" }] },
+    [join(stateDir, "personal-assets-sync.json")]: { providers: {
+      okx: { connected: true, lastFetchedAt: "2026-10-25T13:29:00Z" },
+      futu: { connected: true, lastFetchedAt: "2026-10-20T01:00:00Z", lastError: "failed" } } }
+  });
+  const html = operationsHtml(result);
+  assert.match(html, /BTC-USD.*行情|行情.*BTC-USD/);
+  assert.match(html, /futu.*估值|估值.*futu/);
+  assert.match(html, /采集完成不代表来源已更新/);
+});
+
+test("malformed or future quote rows remain visible gaps and cannot hide later inputs", async () => {
+  const result = await overview({}, {
+    [join(stateDir, "market-overview/latest.json")]: { assets: [null,
+      { symbol: "FUTURE", asOf: "2026-10-26T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" },
+      { symbol: "BTC-USD", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" },
+      { symbol: "STALE", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-23T20:00:00Z", status: "CACHED" }] }
+  });
+  assert.equal(result.dataGaps.filter(item => item.unit === "market-input").length, 4);
+  assert.equal(row(result, "binance-agentic-market-overview").dataAsOf, "2026-10-23T20:00:00Z");
+});
+
+test("the overview routes nonce only the safety reader and leave other paths alone", async () => {
   const call = async (url) => {
     const response = { headers: null, body: "", status: null, writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = body; } };
     const handled = await handlePersonalAssetsRequest({ request: { method: "GET", url, headers: {} }, response, stateDir: "/nonexistent-state", requireAllowedOrigin() {} });
@@ -149,8 +203,11 @@ test("the overview routes serve HTML without script and a JSON view, and leave o
   const page = await call("/operations");
   assert.equal(page.handled, true);
   assert.equal(page.response.status, 200);
-  assert.match(page.response.headers["Content-Security-Policy"], /^default-src 'none'; style-src 'unsafe-inline'/);
-  assert.doesNotMatch(page.response.headers["Content-Security-Policy"], /script-src/);
+  assert.match(page.response.headers["Content-Security-Policy"], /^default-src 'none';/);
+  assert.match(page.response.headers["Content-Security-Policy"], /style-src 'unsafe-inline'/);
+  const nonce = page.response.headers["Content-Security-Policy"].match(/script-src 'nonce-([^']+)'/)[1];
+  assert.ok(page.response.body.includes(`<script nonce="${nonce}">`));
+  assert.match(page.response.headers["Content-Security-Policy"], /connect-src 'self'/);
   assert.match(page.response.body, /运行总览/);
   const api = await call("/api/operations");
   assert.equal(api.response.headers["Content-Type"], "application/json; charset=utf-8");
