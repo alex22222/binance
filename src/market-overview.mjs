@@ -210,27 +210,26 @@ export function buildMarketWatch(market = {}, { now = new Date() } = {}) {
   const yieldOk = yieldRow && yieldRow.price <= 30 && Number.isFinite(yieldRow.change5dBp);
   const vixOk = vix && Number.isFinite(vix.change5d), oilOk = wti && brent && Number.isFinite(wti.change5d) && Number.isFinite(brent.change5d);
   const signed = (n, digits = 2) => `${n > 0 ? "+" : ""}${n.toFixed(digits)}`;
-  const unavailable = "缺失、缓存或过期；保留原始来源时间，不补零。";
-  const factor = (key, title, ok, row, value, change, detail, status) => ({ key, title, status: ok ? status : "UNVERIFIED", value: ok ? value : "—", change: ok ? change : "未核实", detail: ok ? detail : `${detail} ${unavailable}`, asOf: row?.asOf ?? null, fetchedAt: row?.fetchedAt ?? null, sourceUrl: row?.sourceUrl ?? null });
+  const factor = (key, title, ok, row, value, change, detail) => ({
+    key, title, status: ok ? "OK" : "UNVERIFIED", value: ok ? value : "—", change: ok ? change : "未核实", detail,
+    asOf: row?.asOf ?? null, fetchedAt: row?.fetchedAt ?? null, sourceUrl: row?.sourceUrl ?? null
+  });
   const factors = [
-    factor("oil", "油价 · WTI / 布伦特", oilOk, raw("CL=F"), oilOk ? `${wti.price.toFixed(2)} / ${brent.price.toFixed(2)} 美元/桶` : "", oilOk ? `5 日 ${signed(wti.change5d)}% / ${signed(brent.change5d)}%` : "", "观察两种基准是否持续回落；近月期货并非现货，换月会影响涨跌。", oilOk && wti.change5d < 0 && brent.change5d < 0 ? "EASING" : "PRESSURE"),
-    factor("yield", "10年期美债收益率", yieldOk, raw("^TNX"), yieldOk ? `${yieldRow.price.toFixed(3)}%` : "", yieldOk ? `5 日 ${signed(yieldRow.change5dBp, 1)} 基点` : "", "视频观察线：4.8–4.9%附近、5%警戒。作者经验线，非通用阈值或回测结论；不是 TLT 价格。", yieldOk && yieldRow.price < 4.8 && yieldRow.change5dBp < 0 ? "EASING" : yieldOk && yieldRow.price >= 5 ? "PRESSURE" : "WATCH"),
-    factor("vix", "VIX · 波动预期", vixOk, raw("^VIX"), vixOk ? `${vix.price.toFixed(2)} 点` : "", vixOk ? `5 日 ${signed(vix.change5d)}%` : "", "观察是否持续回落。VIX衡量标普未来30天波动预期，下降本身不能证明股市反转。", vixOk && vix.change5d < 0 ? "EASING" : "PRESSURE")
+    factor("oil", "原油 · WTI / 布伦特", oilOk, raw("CL=F"), oilOk ? `${wti.price.toFixed(2)} / ${brent.price.toFixed(2)} 美元/桶` : "", oilOk ? `5 日 ${signed(wti.change5d)}% / ${signed(brent.change5d)}%` : "", "近月期货按 WTI、布伦特顺序展示，换月会影响涨跌。"),
+    factor("yield", "10 年期美债收益率", yieldOk, raw("^TNX"), yieldOk ? `${yieldRow.price.toFixed(3)}%` : "", yieldOk ? `5 日 ${signed(yieldRow.change5dBp, 1)} 基点` : "", "收益率变动以基点计，1 个基点等于 0.01 个百分点。"),
+    factor("vix", "VIX · 波动预期", vixOk, raw("^VIX"), vixOk ? `${vix.price.toFixed(2)} 点` : "", vixOk ? `5 日 ${signed(vix.change5d)}%` : "", "VIX 反映标普 500 指数未来 30 天的预期波动率。")
   ];
   factors[0].observations = ["CL=F", "BZ=F"].map(symbol => ({ symbol, asOf: raw(symbol)?.asOf ?? null, fetchedAt: raw(symbol)?.fetchedAt ?? null, sourceUrl: raw(symbol)?.sourceUrl ?? null }));
-  // Verified against the Fed's 2026 calendar; results are never inferred from the date passing.
-  const scheduledAt = "2026-12-09T19:00:00.000Z", pressAt = "2026-12-09T19:30:00.000Z";
-  const phase = checked < Date.parse(scheduledAt) ? "UPCOMING" : checked < Date.parse(pressAt) + 3_600_000 ? "EVENT_WINDOW" : "REVIEW_REQUIRED";
-  const event = { scheduledAt, pressAt, phase, label: phase === "UPCOMING" ? "等待利率决议" : phase === "EVENT_WINDOW" ? "决议窗口 · 核对公告" : "会期已过 · 结果待复核", sourceUrl: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm", note: "视频中“加息25基点已计价”是作者判断，未核实为当前市场定价；实际决策与鹰鸽措辞以正式公告和发布会为准。" };
-  factors.push({ key: "policy", title: "利率决议与会后措辞", status: "WATCH", value: "12月10日 03:00 · 北京时间", change: "发布会 03:30 · 原定会期", detail: event.note, asOf: null, fetchedAt: null, sourceUrl: event.sourceUrl });
   const spy = find("SPY"), qqq = find("QQQ"), signals = Array.isArray(market.signals) ? market.signals : [];
   const trends = ["SPY", "QQQ"].map(symbol => signals.find(row => row?.symbol === symbol));
   const trendsOk = trends.every(row => row?.status === "OK" && row.modelOnly === true && isoTime(row.asOf) && Date.parse(row.asOf) <= checked && checked - Date.parse(row.asOf) <= 5 * DAY) && trends[0].asOf === trends[1].asOf;
   const complete = vixOk && yieldOk && oilOk && spy && qqq && Number.isFinite(spy.change5d) && Number.isFinite(qqq.change5d) && trendsOk;
-  const strong = complete && trends.every(row => row.direction60 === "UP" && row.direction200 === "UP") && factors.slice(0, 3).every(row => row.status === "EASING");
+  const falling = complete && wti.change5d < 0 && brent.change5d < 0 && yieldRow.change5dBp < 0 && vix.change5d < 0;
+  const strong = falling && trends.every(row => row.direction60 === "UP" && row.direction200 === "UP");
   const recovering = complete && spy.change5d > 0 && qqq.change5d > 0 && trends.every(row => row.direction20 === "UP");
-  const assessment = { label: !complete ? "反转证据不足 · 部分数据待核实" : strong ? "反转证据增加" : recovering ? "反弹修复，反转待确认" : "走势分化，反转待确认", detail: "仅在标普与纳指已收盘的60/200日趋势、油价、收益率和VIX共同改善时，显示“反转证据增加”。这是观察清单，不是概率、回测信号或交易指令；政策结果仍需独立核对。" };
-  return { assessment, factors, event, source: { url: "https://xhslink.cn/o/5HQgx3FfaS9", author: "香港S叔", publishedAt: "2026-12-03T02:23:35.000Z", reviewedAt: "2026-12-03", coverage: "完整音频转写，按5秒抽帧核对字幕" } };
+  const assessment = strong ? "SPY 和 QQQ 收于 60 日和 200 日均线上方，近 5 日油价、美债收益率和 VIX 均回落。"
+    : recovering ? "SPY 和 QQQ 近 5 日均上涨，收盘价均高于 20 日均线。" : "";
+  return { factors, assessment };
 }
 
 async function readJson(path) {

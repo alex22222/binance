@@ -186,19 +186,26 @@ function marketReading(assets, market, period, now) {
   return `<section class="market-reading" aria-label="一句话解读"><h2>一句话解读</h2><p>${escape(sentence)}</p><small>解读仅覆盖已核实标的 · 随所选区间更新</small></section>`;
 }
 
-// BEGIN VIDEO MARKET WATCH
-const WATCH_CSS = `.market-watch{margin-top:24px;padding:24px;border:1px solid var(--line);border-radius:16px;background:var(--surface);min-width:0}.market-watch *{box-sizing:border-box}.market-watch .mw-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}.market-watch h2{font-size:21px;letter-spacing:-.02em}.market-watch .mw-label{font-size:13px;line-height:1.7;padding:5px 10px;border-radius:7px;background:var(--gold-soft);color:var(--gold)}.market-watch .mw-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.market-watch .mw-card{min-width:0;padding:17px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}.market-watch h3{font-size:12px;line-height:1.7;margin:0 0 10px}.market-watch .mw-value{font:19px var(--font-num);line-height:1.6;overflow-wrap:anywhere}.market-watch .mw-change{font:12px var(--font-num);margin-top:5px}.market-watch .mw-state{font-size:10px;display:inline-block;margin-top:10px;padding:2px 6px;border-radius:5px;background:var(--surface);color:var(--muted)}.market-watch .mw-easing{color:var(--green)}.market-watch .mw-pressure{color:var(--red)}.market-watch .mw-detail{font-size:11px;color:var(--muted);line-height:1.8;margin-top:10px}.market-watch .mw-time{font-size:10px;color:var(--muted);line-height:1.8;margin-top:10px}.market-watch a{font-size:11px}.market-watch details{margin-top:14px;font-size:11px;color:var(--muted);line-height:1.9;border-top:1px solid var(--line);padding-top:12px}.market-watch summary{cursor:pointer;min-height:32px}.market-watch .mw-event{margin-top:14px;padding:12px 14px;border-left:3px solid var(--brand);background:var(--brand-soft);font-size:12px;line-height:1.9;overflow-wrap:anywhere}.market-watch .mw-source{font-size:10px;color:var(--muted);margin-top:12px;line-height:1.9}.market-watch :is(a,summary):focus-visible{outline:2px solid var(--brand);outline-offset:3px}@media(max-width:1120px){.market-watch .mw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:640px){.market-watch{padding:18px 14px;margin-top:18px}.market-watch .mw-head{display:block}.market-watch h2{font-size:19px}.market-watch .mw-label{display:inline-block;margin-top:10px}.market-watch .mw-grid{grid-template-columns:1fr}.market-watch .mw-card{padding:14px}.market-watch .mw-value{font-size:20px}.market-watch summary{min-height:44px}}`;
+const WATCH_CSS = `
+.market-watch{padding:16px 18px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.market-watch .mw-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.market-watch h2{font-size:18px}.market-watch .mw-head span,.market-watch details{font-size:11px;color:var(--muted)}
+.market-watch .mw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.market-watch .mw-card{padding:12px 16px;border-radius:9px;background:var(--surface-2);overflow-wrap:anywhere}
+.market-watch h3{font-size:12px;color:var(--muted)}.market-watch .mw-value{font:600 19px/1.5 var(--font-num);margin:4px 0}
+.market-watch .mw-change{font:12px/1.6 var(--font-num)}.market-watch .mw-note{margin-top:12px;font-size:13px}
+.market-watch details{margin-top:8px;line-height:1.9}.market-watch summary{cursor:pointer;padding:4px 0}
+.market-watch .mw-time{margin-top:6px}.market-watch .mw-time strong{color:var(--text)}
+@media(max-width:760px){.market-watch{padding:12px}.market-watch .mw-grid{grid-template-columns:1fr;gap:6px}.market-watch .mw-card{padding:10px 12px}.market-watch .mw-value{font-size:17px;margin:2px 0}.market-watch summary{min-height:44px;line-height:36px}}`;
 
 function marketWatchPanel(market, now) {
-  const watch = buildMarketWatch(market, { now });
-  const stateNames = { EASING: "压力缓和", PRESSURE: "压力仍在", WATCH: "继续观察", UNVERIFIED: "数据待核实" };
-  return `<section class="market-watch" aria-labelledby="market-watch-title"><div class="mw-head"><div><p class="eyebrow">DAILY CHECKLIST / 视频因子</p><h2 id="market-watch-title">反弹还是反转</h2></div><strong class="mw-label">${escape(watch.assessment.label)}</strong></div>
-<div class="mw-grid">${watch.factors.map(row => `<article class="mw-card" data-factor="${row.key}"><h3>${escape(row.title)}</h3><p class="mw-value">${escape(row.value)}</p><p class="mw-change">${escape(row.change)}</p><span class="mw-state mw-${row.status.toLowerCase()}">${stateNames[row.status]}</span><p class="mw-detail">${escape(row.detail)}</p>${row.key === "policy" ? "" : `<div class="mw-time">${row.observations ? row.observations.map(observation => `${observation.symbol === "CL=F" ? "WTI" : "布伦特"}行情 ${time(observation.asOf)}<br>采集 ${time(observation.fetchedAt)}<br>${yahooLink(observation.sourceUrl)}`).join("<br>") : `行情 ${time(row.asOf)}<br>采集 ${time(row.fetchedAt)}<br>${yahooLink(row.sourceUrl)}`}<br>北京时间 · 报价可能延迟</div>`}</article>`).join("")}</div>
-<div class="mw-event"><strong>${escape(watch.event.label)}</strong> · 2026年12月 FOMC 会期为美国时间12月8–9日；决议按常规发布时间换算为北京时间12月10日03:00，发布会03:30，临时调整以 <a href="${watch.event.sourceUrl}" target="_blank" rel="noopener noreferrer">美联储官方日历 ↗</a> 为准。会期到达后只标待复核，不自动猜测政策结果。</div>
-<details><summary>判断口径与视频中的其他风险主题</summary><p>${escape(watch.assessment.detail)}</p><p>作者补充提到数据中心政策、美伊冲突及能源设施风险。这些是视频提出的观察主题，具体政策与最新进展尚未在此独立核验；每日更新请结合 <a href="/fund-manager">基金经理日报</a> 与官方公告。油价下跌也可能反映需求走弱，不能单独视为股市利好。</p><p>本模块每天自动读取既有行情快照，沿用每15分钟采集计划；无效、过期或缓存数据标为待核实。日期是本视频对应会期，不是永久有效的“下次会议”。</p></details>
-<p class="mw-source">来源：<a href="${watch.source.url}" target="_blank" rel="noopener noreferrer">${watch.source.author} · 现在的行情是反弹还是反转？ ↗</a> · 发布 ${time(watch.source.publishedAt)} 北京时间 · 已转写全段音频并抽帧核对字幕；会期核对日 ${watch.source.reviewedAt}。观察清单不构成交易指令。</p></section>`;
+  const { factors, assessment } = buildMarketWatch(market, { now });
+  const source = row => `行情 ${time(row.asOf)} · 采集 ${time(row.fetchedAt)} ${yahooLink(row.sourceUrl)}`;
+  return `<section class="market-watch" aria-labelledby="market-watch-title"><div class="mw-head"><h2 id="market-watch-title">宏观观察</h2><span>近 5 个交易日 · 报价可能延迟</span></div>
+<div class="mw-grid">${factors.map(row => `<article class="mw-card" data-factor="${row.key}"><h3>${escape(row.title)}</h3><p class="mw-value">${escape(row.value)}</p><p class="mw-change">${escape(row.change)}</p></article>`).join("")}</div>
+${assessment ? `<p class="mw-note">${escape(assessment)}</p>` : ""}
+<details><summary>时间与来源 · 北京时间</summary>${factors.map(row => `<div class="mw-time"><strong>${escape(row.title)}</strong> · ${escape(row.detail)}<br>${row.observations ? row.observations.map(observation => `${observation.symbol === "CL=F" ? "WTI" : "布伦特"} ${source(observation)}`).join("<br>") : source(row)}</div>`).join("")}</details></section>`;
 }
-// END VIDEO MARKET WATCH
 
 function modelCards(signals, stale) {
   const direction = value => ({ UP: "向上", DOWN: "向下", FLAT: "持平" })[value] || "—";

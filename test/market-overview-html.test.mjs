@@ -311,11 +311,21 @@ test("one-sentence reading rejects expired fetches and can explain declines with
   }
 });
 
-test("video observation checklist is separate from model scores, retains source and expiry language, and does not call an oil ETF a barrel price", () => {
- const html=marketOverviewHtml({market:market(),now:NOW});
- for(const key of ['oil','yield','vix','policy'])assert.match(html,new RegExp(`data-factor="${key}"`));
- assert.match(html,/香港S叔/);assert.match(html,/xhslink.cn\/o\/5HQgx3FfaS9/);
- assert.match(html,/不是 TLT 价格/);assert.match(html,/未核实为当前市场定价/);
- assert.match(html,/不自动猜测政策结果/);assert.match(html,/2026年12月/);
- assert.match(html,/完整|全段音频/);assert.match(html,/抽帧/);
+test("macro panel replaces the dated video and policy commentary with three sourced five-day observations", () => {
+  const view = market({ assets: [asset("^VIX", { price: 22.8 })], macroAssets: [
+    asset("CL=F", { price: 70 }), asset("BZ=F", { price: 75, asOf: "2026-11-06T21:45:00Z" }),
+    asset("^TNX", { price: 4.92, change5dBp: -13.9 })
+  ] });
+  const html = marketOverviewHtml({ market: view, period: "1d", now: NOW });
+  const panel = html.match(/<section class="market-watch"[^>]*>[\s\S]*?<\/section>/)[0];
+  assert.doesNotMatch(panel, /香港\s*S\s*叔|xhslink|视频|抽帧|作者|反弹|反转|FOMC|会期|决议|12月10日|警戒|data-factor="policy"/);
+  assert.match(panel, /宏观观察/);
+  assert.deepEqual([...panel.matchAll(/data-factor="(\w+)"/g)].map(match => match[1]), ["oil", "yield", "vix"]);
+  assert.match(panel, /70\.00 \/ 75\.00 美元\/桶/);
+  assert.match(panel, /5 日 -13\.9 基点/);
+  assert.match(panel, /22\.80 点/);
+  assert.match(panel, /WTI.*2026-11-07 05:00/);
+  assert.match(panel, /布伦特.*2026-11-07 05:45/);
+  assert.match(panel, /采集 2026-11-08 11:45/);
+  assert.equal(panel.match(/href="https:\/\/finance\.yahoo\.com\/quote\//g)?.length, 4);
 });
