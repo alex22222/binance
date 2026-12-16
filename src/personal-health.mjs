@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { readHealthArchive } from "./health-archive.mjs";
 import { constants } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -288,7 +289,7 @@ function datesFromDelete(data, query) {
 
 // The Dashboard login gate lets POST and DELETE reach this handler.
 // This function always finishes the response for those paths.
-export async function handlePersonalHealthRequest({ request, response, url, stateDir, theme, render = null }) {
+export async function handlePersonalHealthRequest({ request, response, url, stateDir, theme, render = null, repositoryRoot, archivePath } = {}) {
   const path = url.pathname.replace(/\/$/, "") || "/";
   const page = path === "/health/daily";
   const api = path === "/api/health/daily";
@@ -298,8 +299,12 @@ export async function handlePersonalHealthRequest({ request, response, url, stat
       const range = url.searchParams.get("range") || "7d";
       if (!["7d", "30d"].includes(range)) throw fail("趋势区间只支持 7d 或 30d。");
       const days = await readHealthDays({ stateDir });
+      const archive = await readHealthArchive({
+        filePath: archivePath,
+        repositoryRoot
+      });
       const html = (render || (await import("./personal-health-html.mjs")).personalHealthHtml)({
-        days, range, today: shanghaiDate(), theme
+        days, range, today: shanghaiDate(), theme, archive
       });
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",

@@ -14,7 +14,12 @@ const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const configPath = resolve(projectRoot, process.env.BOT_CONFIG || "config.json");
 const host = "127.0.0.1";
 const port = Number(process.env.DASHBOARD_PORT || 4173);
-const routeHealth = createHealthRouter({ host, port, stateDir: resolve(projectRoot, process.env.PERSONAL_ASSETS_DIR || "state") });
+const routeHealth = createHealthRouter({
+  host,
+  port,
+  stateDir: resolve(projectRoot, process.env.PERSONAL_ASSETS_DIR || "state"),
+  repositoryRoot: projectRoot
+});
 
 async function loadConfig() {
   return JSON.parse(await readFile(configPath, "utf8"));

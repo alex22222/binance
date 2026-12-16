@@ -197,6 +197,8 @@ Open the dashboard’s **个人健康** link or visit `/health/daily`. The repor
 
 The ingest client uses a separate `HEALTH_INGEST_TOKEN`. Send a JSON record or array to `POST /api/health/daily` with `Authorization: Bearer <token>`. Records replace the same calendar date. Delete specific dates with `DELETE /api/health/daily` and a JSON object containing a `dates` array. Reads from `GET /api/health/daily` require dashboard credentials or a signed session. The SQLite file is `personal-health.sqlite` under `PERSONAL_ASSETS_DIR` (default `state/`). The health store uses Node’s built-in `node:sqlite`; Node 24 is supported.
 
+The same signed-in page can also show a checkup archive. Set `HEALTH_ARCHIVE_PATH` to a mode-`0600` JSON file outside this repository, on the dashboard process. The field names, status colors, and that path are documented in `docs/health-archive.md`. If the variable is unset, the archive section is omitted. If the file is missing or unreadable, the daily report still loads and the section says the archive is not loaded. The file is not served over HTTP and is not included in `/api/health/daily`.
+
 ## Reliability controls
 
 Wallet session expiry fails closed. The bot records `EXPIRED`, suppresses repeated alerts for the same outage, preserves positions and pending orders, and resumes monitoring automatically after the operator signs in again. It never attempts to automate QR login.

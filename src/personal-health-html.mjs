@@ -134,19 +134,80 @@ function dayItem(day) {
   </details>`;
 }
 
+function archiveCell(year, key, item) {
+  const missing = !item || item.status === "missing";
+  const status = missing ? "missing" : item.status === "high" || item.status === "watch" ? item.status : "plain";
+  const klass = status === "high" ? "health-high" : status === "watch" ? "health-watch" : status === "missing" ? "health-missing" : "";
+  const note = !missing && item.note ? `<span class="health-cell-note">${escape(item.note)}</span>` : "";
+  const value = missing ? "未查" : item.value;
+  return `<td data-year="${year}" data-metric="${escape(key)}"${klass ? ` class="${klass}"` : ""}><span class="health-year">${year}</span>${escape(value)}${note}</td>`;
+}
+
+function archiveTable(kind, rows, checkups, field) {
+  if (!rows.length) return "";
+  const heading = kind === "imaging" ? "影像所见" : "指标对照";
+  const head = checkups.map((item) => `<th scope="col" data-year="${item.year}">${item.year}<span>${escape(item.date.slice(5))}</span></th>`).join("");
+  const body = rows.map((row) => {
+    const unit = row.unit ? `<span>${escape(row.unit)}</span>` : "";
+    const cells = checkups.map((item) => archiveCell(item.year, row.key, item[field][row.key])).join("");
+    return `<tr><th scope="row">${escape(row.label)}${unit}</th>${cells}</tr>`;
+  }).join("");
+  const text = kind === "imaging" ? " health-table-text" : "";
+  return `<h3 class="health-subhead" id="health-${kind}-title">${heading}</h3><div class="health-scroll" tabindex="0" aria-label="${heading}，可横向滚动"><table class="health-table${text}" data-archive="${kind}"><thead><tr><th scope="col">项目</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function healthArchiveMarkup(archive) {
+  if (!archive) return "";
+  if (archive.unavailable) {
+    return `<section aria-labelledby="health-archive-title"><header class="health-section-head"><h2 id="health-archive-title">体检档案</h2></header><p class="health-lead">体检档案未加载。</p></section>`;
+  }
+  const checkups = archive.checkups;
+  const count = `${checkups.length} 次`;
+  const meta = archive.source ? `${escape(archive.source)} · ${count}` : count;
+  const findings = checkups.map((item) => {
+    const bits = [item.place, item.heightCm ? `身高 ${item.heightCm} cm` : ""].filter(Boolean);
+    const where = bits.length ? `<p class="health-meta">${escape(bits.join(" · "))}</p>` : "";
+    const list = item.findings.length
+      ? `<ol>${item.findings.map((finding) => `<li>${escape(finding)}</li>`).join("")}</ol>`
+      : `<p class="health-meta">该年没有列入异常清单。</p>`;
+    const exam = item.examNo ? `<p class="health-meta">体检号 ${escape(item.examNo)}</p>` : "";
+    return `<article class="health-finding" data-year="${item.year}"><header><h3>${item.year}</h3><time datetime="${escape(item.date)}">${escape(item.date.slice(5))}</time></header>${where}${list}${exam}</article>`;
+  }).join("");
+  const notes = archive.referenceNotes.length
+    ? `<details class="health-refs"><summary>各年参考范围</summary><ul>${archive.referenceNotes.map((note) => `<li>${escape(note)}</li>`).join("")}</ul></details>`
+    : "";
+  const adviceItems = archive.suggestions.map((item) => `<article data-suggestion="${escape(item.id)}"><h3>${escape(item.title)}</h3><p>${escape(item.text)}</p></article>`).join("");
+  const disclaimer = archive.disclaimer || (archive.suggestions.length ? "这些内容不是诊断，也不能代替医生。" : "");
+  const advice = disclaimer || adviceItems
+    ? `<section aria-labelledby="health-advice-title"><header class="health-section-head"><h2 id="health-advice-title">健康建议</h2></header>${disclaimer ? `<p class="health-disclaimer">${escape(disclaimer)}</p>` : ""}<div class="health-advice">${adviceItems}</div></section>`
+    : "";
+  const lead = archive.summary ? `<p class="health-lead">${escape(archive.summary)}</p>` : "";
+  return `<section aria-labelledby="health-archive-title">
+    <header class="health-section-head"><h2 id="health-archive-title">体检档案</h2><span class="health-meta">${meta}</span></header>
+    ${lead}
+    ${archiveTable("metrics", archive.metrics, checkups, "metrics")}
+    ${archiveTable("imaging", archive.imaging, checkups, "imaging")}
+    <p class="health-footnote">标红是该年报告列为异常或高于当次参考范围，橙色是报告写的血压正常高值。未查表示该年没有这项检查。</p>
+    ${notes}
+    <h3 class="health-subhead" id="health-findings-title">各年异常</h3>
+    <div class="health-findings">${findings}</div>
+  </section>
+  ${advice}`;
+}
+
 const DARK_PALETTE = `color-scheme:dark;
 --bg:#0a0c12;--surface:#12151e;--surface-2:#181c28;--surface-3:#1e2433;--line:#2a3142;--line-soft:rgba(255,255,255,.08);
 --text:#f2f4f8;--muted:#8b93a7;--brand:#7b8cff;--brand-strong:#9aa6ff;--brand-soft:rgba(123,140,255,.14);
 --red:#ff6c78;--blue:#78a9ff;--orange:#f0a04b;--panel-shadow:0 1px 2px rgba(0,0,0,.2)`;
 
-export function personalHealthHtml({ days = [], range = "7d", today, theme } = {}) {
+export function personalHealthHtml({ days = [], range = "7d", today, theme, archive = null } = {}) {
   const selected = range === "30d" ? "30d" : "7d";
   const latest = days.length ? days[days.length - 1] : null;
   const end = today || latest?.date;
   const windowDays = end ? healthWindow(days, selected, end) : [];
   const themeAttr = ["light", "dark"].includes(theme) ? ` data-theme="${theme}"` : "";
   const rangeLink = (value, label) => `<a href="/health/daily?range=${value}"${value === selected ? ' aria-current="true"' : ""}>${label}</a>`;
-  const body = latest ? `<section aria-labelledby="health-latest-title">
+  const daily = latest ? `<section aria-labelledby="health-latest-title">
       <header class="health-section-head"><div><p class="health-meta">Apple Health · 北京时间</p>
         <h1 id="health-latest-title">最新日报 <time datetime="${escape(latest.date)}">${escape(latest.date)}</time></h1></div></header>
       <dl class="health-summary">${SUMMARY.map(([key, label, format]) => `<div><dt>${label}</dt><dd>${escape(show(latest[key], format)).replace(/\d[\d.,]*/g, "<b>$&</b>")}</dd></div>`).join("")}</dl>
@@ -156,12 +217,13 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme } = {
       <nav class="health-range" aria-label="趋势区间">${rangeLink("7d", "7 天")}${rangeLink("30d", "30 天")}</nav></header>
       <div class="health-charts">${CHARTS.map((item) => chart(windowDays, item, end, selected)).join("")}</div>
       <p class="health-footnote">截至 ${escape(end)}（北京时间） · 缺测日期留空</p>
-    </section>
-    <section aria-labelledby="health-log-title"><header class="health-section-head"><h2 id="health-log-title">逐日明细</h2><span class="health-meta">${days.length} 天记录</span></header>
-      <div class="health-log">${[...days].reverse().map(dayItem).join("")}</div>
     </section>`
     : `<section class="health-blank"><p class="health-meta">Apple Health · 北京时间</p><h1>还没有健康日报</h1><p>收到第一条记录后，这里会显示当日指标和趋势。</p></section>`;
-  return `<!doctype html><html lang="zh-CN"${themeAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>个人健康 · HQ Capital</title><style>
+  const log = latest ? `<section aria-labelledby="health-log-title"><header class="health-section-head"><h2 id="health-log-title">逐日明细</h2><span class="health-meta">${days.length} 天记录</span></header>
+      <div class="health-log">${[...days].reverse().map(dayItem).join("")}</div>
+    </section>` : "";
+  const body = `${daily}${healthArchiveMarkup(archive)}${log}`;
+  return `<!doctype html><html lang="zh-CN"${themeAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>个人健康 · HQ Capital</title><style>
 :root{color-scheme:light;--content-width:1180px;--radius:12px;--radius-sm:8px;
 --bg:#f4f5f9;--surface:#fff;--surface-2:#f7f8fc;--surface-3:#eceef5;--line:#e2e4ee;--line-soft:#eef0f6;
 --text:#171721;--muted:#5c5e6e;--brand:#5266eb;--brand-strong:#3d52d9;--brand-soft:rgba(82,102,235,.1);
@@ -237,7 +299,49 @@ body{margin:0;min-height:100vh;color:var(--text);background:var(--bg);font:14px/
 .health-wrap .health-day-note{margin:0 18px 16px;padding-top:12px;border-top:1px solid var(--line)}
 .health-blank{padding:24px}
 .health-blank p:last-child{margin-top:8px;color:var(--muted)}
-@media(max-width:900px){.health-charts{grid-template-columns:repeat(3,minmax(0,1fr))}.health-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.health-lead{max-width:72em;color:var(--muted)}
+.health-wrap .health-lead,.health-wrap .health-disclaimer{margin-bottom:12px}
+.health-subhead{font-size:15px}
+.health-wrap .health-subhead{margin:18px 0 8px}
+.health-scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--panel-shadow)}
+.health-scroll:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.health-table{border-collapse:separate;border-spacing:0;width:100%;min-width:760px;font-size:13px}
+.health-table th,.health-table td{padding:9px 12px;border-bottom:1px solid var(--line-soft);background:var(--surface);text-align:right;white-space:nowrap;vertical-align:top}
+.health-table thead th{background:var(--surface-2);color:var(--text);font-weight:650}
+.health-table thead th span,.health-table tbody th span,.health-cell-note{display:block;font-weight:500;font-size:11px;color:var(--muted)}
+.health-table tbody th,.health-table thead th:first-child{position:sticky;left:0;z-index:1;text-align:left;box-shadow:1px 0 0 var(--line-soft)}
+.health-table thead th:first-child{z-index:2;background:var(--surface-2)}
+.health-year{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.health-high{color:var(--red);font-weight:650}
+.health-watch{color:var(--orange);font-weight:650}
+.health-missing{color:var(--muted)}
+.health-table-text{min-width:0}
+.health-table-text td{white-space:normal;text-align:left;min-width:0;line-height:1.45}
+.health-refs summary{min-height:44px;display:flex;align-items:center;gap:12px;color:var(--brand-strong);font-weight:650;cursor:pointer}
+.health-refs ul{margin:0 0 4px;padding-left:1.15em;color:var(--muted);font-size:13px}
+.health-refs li+li{margin-top:4px}
+.health-findings,.health-advice{display:grid;gap:10px}
+.health-findings{grid-template-columns:repeat(4,minmax(0,1fr))}
+.health-advice{grid-template-columns:1fr 1fr}
+.health-finding,.health-advice article{min-width:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--panel-shadow);padding:14px 16px}
+.health-finding header{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.health-finding h3,.health-advice h3{font-size:15px}
+.health-wrap .health-advice h3,.health-wrap .health-finding h3{margin-bottom:6px}
+.health-finding ol{margin:8px 0 0;padding-left:1.15em}
+.health-finding li+li{margin-top:3px}
+.health-finding ol+.health-meta{margin-top:8px}
+.health-disclaimer{padding:12px 16px;border:1px solid var(--line);border-inline-start:3px solid var(--orange);border-radius:0 var(--radius-sm) var(--radius-sm) 0;background:var(--surface);line-height:1.7}
+.health-advice p,.health-finding li{line-height:1.65}
+@media(max-width:900px){
+.health-charts{grid-template-columns:repeat(3,minmax(0,1fr))}.health-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.health-findings{grid-template-columns:repeat(2,minmax(0,1fr))}
+.health-scroll{overflow:visible;border:0;background:transparent;box-shadow:none}
+.health-table,.health-table-text,.health-table tbody{display:block;min-width:0}
+.health-table thead{display:none}
+.health-table tr{display:grid;grid-template-columns:1fr 1fr;margin:0 0 10px;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--surface)}
+.health-table tbody th{grid-column:1/-1;position:static;box-shadow:none;background:var(--surface-2)}
+.health-table td{display:block;position:static;min-width:0;white-space:normal;text-align:left}
+.health-year{position:static;display:block;width:auto;height:auto;margin:0 0 2px;overflow:visible;clip:auto;white-space:normal;color:var(--muted);font-size:11px;font-weight:650}
+}
 @media(max-width:640px){
 .health-nav{margin:8px 14px 0;padding:4px}
 .health-wrap{padding:22px 14px 48px;gap:24px}
@@ -248,6 +352,9 @@ body{margin:0;min-height:100vh;color:var(--text);background:var(--bg);font:14px/
 .health-day summary{grid-template-columns:1fr 10px;gap:2px 10px;padding:12px 14px}
 .health-day summary span{grid-column:1}.health-day summary::after{grid-column:2;grid-row:1/3}
 .health-metrics{grid-template-columns:1fr;padding:14px}
+.health-findings,.health-advice{grid-template-columns:1fr}
+.health-table th,.health-table td{padding:8px 10px}
+.health-table tr{grid-template-columns:1fr}
 }
 </style></head><body>
 <nav class="health-nav" aria-label="主导航"><a href="/">Agentic Wallet</a><a href="/health/daily" aria-current="page">个人健康</a><form action="/logout" method="post"><button type="submit">退出登录</button></form></nav>
