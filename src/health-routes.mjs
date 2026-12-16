@@ -64,7 +64,7 @@ async function readLoginForm(request) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
-export function createHealthRouter({ host, port, stateDir }) {
+export function createHealthRouter({ host, port, stateDir, repositoryRoot }) {
   const config = dashboardAuthConfig();
   const origins = dashboardAllowedOrigins({ host, port });
   // Both password entry points serve one private account and share eight
@@ -94,7 +94,7 @@ export function createHealthRouter({ host, port, stateDir }) {
     if (!write && /^Bearer(?:\s|$)/i.test(headers.authorization || "")) return unauthorized(response);
 
     const url = new URL(request.url, "http://localhost");
-    if (write) return handlePersonalHealthRequest({ request, response, url, stateDir });
+    if (write) return handlePersonalHealthRequest({ request, response, url, stateDir, repositoryRoot });
     if (!config.enabled) return send(response, 503, "健康日报登录尚未配置。");
 
     const cookies = (headers.cookie || "").split(";").map((part) => part.trim());
@@ -142,6 +142,6 @@ export function createHealthRouter({ host, port, stateDir }) {
       return unauthorized(response, !browserFetch && !loggedOut);
     }
     const theme = cookies.includes("hq-theme=dark") ? "dark" : cookies.includes("hq-theme=light") ? "light" : undefined;
-    return handlePersonalHealthRequest({ request, response, url, stateDir, theme });
+    return handlePersonalHealthRequest({ request, response, url, stateDir, theme, repositoryRoot });
   };
 }
