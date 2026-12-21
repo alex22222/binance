@@ -5,7 +5,8 @@ import {
   dashboardAuthConfig,
   dashboardRequestAuthorized,
   dashboardSessionAuthorized,
-  dashboardSessionCookie
+  dashboardSessionCookie,
+  healthIngestGate
 } from "../src/dashboard-auth.mjs";
 
 function request(authorization) {
@@ -72,6 +73,25 @@ test("a remembered device stays signed in for thirty days until the password cha
   assert.equal(dashboardSessionAuthorized({ headers: { authorization: `Basic ${Buffer.from("operator:correct horse").toString("base64")}` } }, config), false,
     "only a session cookie skips the login form; Basic credentials do not");
   assert.equal(dashboardSessionAuthorized(sessionRequest, dashboardAuthConfig({}), nowMs), false);
+});
+
+test("the health ingest gate opens only its own write route and is not a dashboard session", () => {
+  const config = dashboardAuthConfig({ DASHBOARD_USERNAME: "operator", DASHBOARD_PASSWORD: "correct horse" });
+  const post = { method: "POST", url: "/api/health/daily", headers: { authorization: "Bearer not-a-session" } };
+  assert.equal(healthIngestGate(post), true);
+  assert.equal(dashboardRequestAuthorized(post, config), true);
+  for (const request of [
+    { method: "GET", url: "/api/health/daily", headers: { authorization: "Bearer not-a-session" } },
+    { method: "GET", url: "/health/daily", headers: {} },
+    { method: "GET", url: "/health", headers: {} },
+    { method: "POST", url: "/api/health/daily/extra", headers: {} },
+    { method: "POST", url: "/api/emergency-stop", headers: { authorization: "Bearer not-a-session" } },
+    { method: "POST", url: "/api/approval-decision", headers: { authorization: "Bearer not-a-session" } },
+    { headers: {} }
+  ]) {
+    assert.equal(healthIngestGate(request), false, request.url || "no url");
+    assert.equal(dashboardRequestAuthorized(request, config), false, request.url || "no url");
+  }
 });
 
 test("dashboard allowed origins include loopback and configured HTTPS origins", () => {

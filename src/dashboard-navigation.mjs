@@ -8,7 +8,7 @@ const parameters = {
   "/": { period: /^(1d|5d|20d)$/ }, "/market": { period: /^(1d|5d|20d)$/ },
   "/assets": { view: /^(overview|pnl|holdings|analysis|history)$/, settings: /^(statement-passwords|refresh-schedule|fixed-expenses)$/, month: /^\d{4}-(0[1-9]|1[0-2])$/, category: /^[\p{Script=Han}A-Za-z]{1,40}$/u },
   "/dashboard": { view: /^execution$/, wallet: /^(binance|okx)$/ },
-  "/operations": {}, "/strategies": {}, "/reviews": { period: /^(7d|30d|90d|all)$/ },
+  "/operations": {}, "/health/daily": { range: /^(7d|30d)$/ }, "/strategies": {}, "/reviews": { period: /^(7d|30d|90d|all)$/ },
   "/fund-manager": { date: /^\d{4}-\d{2}-\d{2}$/, edition: /^(daily|preview)$/ },
   "/weekly-strategy": { week: /^\d{4}-\d{2}-\d{2}$/ },
   "/btc-radar": { view: /^detail$/ }, "/crypto": { view: /^(btc|favorites)$/, sort: /^(24h|7d|name)$/ },
