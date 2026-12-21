@@ -25,7 +25,7 @@ const market = (changes = {}) => ({ schemaVersion: 1, generatedAt: "2026-11-08T0
   signals: [{ symbol: "SPY", status: "OK", asOf: "2026-11-06T14:30:00Z", direction20: "UP", direction60: "DOWN", direction200: "UP", RV20Pct: 15.2, targetVolPct: 10, targetExposurePct: 65.79, exposureChangePp: -2, modelOnly: true }], ...changes
 });
 
-test("market home renders equal-area return tiles, percentage units, real times and plain period links without scripts", () => {
+test("market home renders plain period links and only a readonly safety polling script", () => {
   const html = marketOverviewHtml({ market: market(), reports: {}, now: NOW });
   assert.match(html, /资本市场温度/);
   assert.match(html, /MARKET PULSE/);
@@ -43,16 +43,20 @@ test("market home renders equal-area return tiles, percentage units, real times 
   assert.match(html, /收益强弱代理，不代表真实资金净流入\/净流出/);
   assert.match(html, /ETF 为复权收益/);
   assert.match(html, /BTC 按 UTC 自然日/);
-  assert.match(html, /等面积/);
+  assert.match(html, /逐项列表/);
+  assert.match(html, /<table class="asset-list">/);
+  assert.match(html, /<th class="is-selected">5 日<\/th>/);
   assert.match(html, /AI 相对 SPY/);
   assert.match(html, /\+1\.25 个百分点/);
   assert.match(html, /<svg[^>]*aria-label="最近 20 个观测点走势"/);
-  assert.doesNotMatch(html, /<script|iframe|fonts\.googleapis|市值权重|美元净流入/);
+  assert.doesNotMatch(html, /<script(?! nonce=")|iframe|fonts\.googleapis|市值权重|美元净流入/);
+  assert.equal(html.match(/<script\b/g)?.length, 1);
+  assert.match(html, /\/api\/dashboard-safety/);
 });
 
 test("selected periods change tile color and returns while missing data stays unknown", () => {
   const html = marketOverviewHtml({ market: market({ assets: [asset(), asset("TLT", { group: "bonds", price: null, change1d: null, history: [], status: "FAILED", error: "接口超时" })] }), period: "1d", now: NOW });
-  assert.match(html, /class="heat-tile negative/);
+  assert.match(html, /class="heat-tile asset-row negative/);
   assert.match(html, /-0\.40%/);
   assert.match(html, /接口超时/);
   assert.match(html, /class="tile-return">—<\/strong>/);
@@ -134,7 +138,7 @@ test("all external strings are escaped, source links are fixed Yahoo hosts and r
     assert.match(html, /&lt;script&gt;report&lt;\/script&gt;/);
     assert.match(html, /href="\/fund-manager\?date=2026-11-08&amp;edition=daily"/);
     assert.equal(html.includes(`href="${url}"`), false);
-    assert.doesNotMatch(html, /<script|<img|<b>research/);
+    assert.doesNotMatch(html, /<script(?! nonce=")|<img|<b>research/);
   }
 });
 
@@ -215,7 +219,7 @@ test("reports retain at most three historical daily entries and the page stays r
   assert.match(html, /@media\(max-width:640px\)/);
   assert.match(html, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(html, /:focus-visible/);
-  assert.doesNotMatch(html, /<script|<iframe|<link[^>]+stylesheet/);
+  assert.doesNotMatch(html, /<script(?! nonce=")|<iframe|<link[^>]+stylesheet/);
 });
 
 
@@ -305,4 +309,23 @@ test("one-sentence reading rejects expired fetches and can explain declines with
     for (const asset of old.assets) asset.fetchedAt = fetchedAt;
     assert.match(reading(marketOverviewHtml({ market: old, now: NOW })), /暂不生成市场解读/);
   }
+});
+
+test("macro panel replaces the dated video and policy commentary with three sourced five-day observations", () => {
+  const view = market({ assets: [asset("^VIX", { price: 22.8 })], macroAssets: [
+    asset("CL=F", { price: 70 }), asset("BZ=F", { price: 75, asOf: "2026-11-06T21:45:00Z" }),
+    asset("^TNX", { price: 4.92, change5dBp: -13.9 })
+  ] });
+  const html = marketOverviewHtml({ market: view, period: "1d", now: NOW });
+  const panel = html.match(/<section class="market-watch"[^>]*>[\s\S]*?<\/section>/)[0];
+  assert.doesNotMatch(panel, /香港\s*S\s*叔|xhslink|视频|抽帧|作者|反弹|反转|FOMC|会期|决议|12月10日|警戒|data-factor="policy"/);
+  assert.match(panel, /宏观观察/);
+  assert.deepEqual([...panel.matchAll(/data-factor="(\w+)"/g)].map(match => match[1]), ["oil", "yield", "vix"]);
+  assert.match(panel, /70\.00 \/ 75\.00 美元\/桶/);
+  assert.match(panel, /5 日 -13\.9 基点/);
+  assert.match(panel, /22\.80 点/);
+  assert.match(panel, /WTI.*2026-11-07 05:00/);
+  assert.match(panel, /布伦特.*2026-11-07 05:45/);
+  assert.match(panel, /采集 2026-11-08 11:45/);
+  assert.equal(panel.match(/href="https:\/\/finance\.yahoo\.com\/quote\//g)?.length, 4);
 });

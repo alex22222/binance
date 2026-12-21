@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "id": "xhs-six-etf-momentum-effectiveness-v1",
+  "title": "验证六ETF动量配置的净有效性，达标后加入模拟跟踪池",
+  "createdOn": "2026-11-16",
+  "timezone": "Asia/Shanghai",
+  "firstReviewDue": "2026-11-30",
+  "status": "RESEARCH_ONLY",
+  "question": "六ETF独立趋势择时是否在成本、风险和参数稳定性方面优于可实施的简单对照？允许结论为无优势或证据不足。",
+  "source": {
+    "postId": "6af9aa73000000002b005087",
+    "evidence": "用户提供的两张截图",
+    "reportedCagrPct": 11.71,
+    "reportedMaxDrawdownPct": 4.47,
+    "categories": [
+      "红利低波",
+      "豆粕",
+      "黄金",
+      "纳指",
+      "德国",
+      "日经"
+    ],
+    "exactSymbols": null,
+    "formula": null,
+    "sizing": null,
+    "executionAndCosts": null,
+    "replicationStatus": "NOT_REPLICATED"
+  },
+  "existingDiagnostic": {
+    "report": "docs/2026-11-15-xhs-etf-momentum-diagnostic.md",
+    "matrix": "state/research/xhs-etf-momentum-2026-11-15/summary.json",
+    "originalUniverseMatched": false,
+    "usableForAdmission": false
+  },
+  "milestones": [
+    {
+      "id": "rules",
+      "due": "2026-11-19",
+      "status": "IN_PROGRESS",
+      "deliverable": "核实ETF代码、完整公式、仓位和费用；若原规则仍不可得，登记独立六ETF变体，原帖继续标记未复现。"
+    },
+    {
+      "id": "data",
+      "due": "2026-11-23",
+      "status": "IN_PROGRESS",
+      "deliverable": "实际中国上市ETF的OHLC、复权和分红、交易日、上市日期、费用依据、源哈希与缺口清单；禁止用美国八ETF结果替代。"
+    },
+    {
+      "id": "comparison",
+      "due": "2026-11-27",
+      "status": "PENDING",
+      "deliverable": "同池同币种同时间同费用比较、参数敏感性、回顾性留出段及滚动验证、风险匹配与压力测试。"
+    },
+    {
+      "id": "admission",
+      "due": "2026-11-30",
+      "status": "PENDING",
+      "deliverable": "给出ADMIT_TO_PAPER、REJECT或INSUFFICIENT_EVIDENCE；保存全部结果和理由。日期是评审目标，不保证届时有足够数据。"
+    }
+  ],
+  "comparison": {
+    "baselines": [
+      "同六ETF初始等权买入持有",
+      "同六ETF的60%初始风险仓位加40%现金，固定季度再平衡",
+      "逐资产月末10个月均线多头/现金，次一交易时点成交",
+      "月频12个月相对动量选前三，须自身动量为正；不足三只的空位留现金",
+      "同六ETF过去126日逆波动权重，季度再平衡，无杠杆"
+    ],
+    "commonAccounting": "中国实际ETF场内价格、人民币、相同初始资金/时段/分红/现金收益口径；上一完整可得时点信号、下一可执行时点成交；计佣金最低收费、价差和滑点。不能把净值、境外指数或未来海外收盘当场内可成交价。",
+    "riskMatching": "开发段仅用历史信息确定统一目标风险和各基准的现金缩放规则，不加杠杆；在留出段报告实际波动与平均暴露。实际年化波动差超过20%时，风险匹配门槛记为不确定而不是通过。",
+    "referenceSelection": "只在开发段，按风险匹配后净Calmar最高者确定基准，同分依上述固定顺序；选择规则在验证前冻结。留出段仍报告全部基准，不以事后最弱者作比较。",
+    "validation": "按时间70%开发/30%回顾性留出；留出至少两年且有至少30个组合层去重的完整风险持仓周期；另做至少三个不重叠年度的滚动检验。已知历史留出不是发布后的真正样本外。",
+    "parameterBudget": "主规则先冻结，最多九个邻近参数对照；相邻窗口只改变一个维度，范围与规则在运行前写入规格。全部结果保留。多重比较用整条组合收益的区块重采样辅助评估，不把各ETF的相关交易当独立样本。"
+  },
+  "paperAdmission": {
+    "status": "NOT_ADMITTED",
+    "allRequired": true,
+    "gates": [
+      {
+        "id": "identity",
+        "requirement": "原规则已核实或独立变体明确命名且规格冻结；精确代码、公式、仓位、数据、成本和会计可复现。"
+      },
+      {
+        "id": "integrity",
+        "requirement": "无未解释缺日/上市前合成历史/未来数据/成交错位；逐笔与逐日净值独立对账通过；历史成本与当前可交易性缺口全部明示。"
+      },
+      {
+        "id": "validation",
+        "requirement": "时间留出与滚动样本达到上述要求；不足不填PASS。"
+      },
+      {
+        "id": "netRisk",
+        "requirement": "回顾性留出段净年化收益>0，零现金收益口径Sharpe>=0.8，Calmar>=0.8，最大日终回撤<=10%；全历史最大日终回撤<=15%。"
+      },
+      {
+        "id": "incrementalValue",
+        "requirement": "相对开发段选定的风险匹配参考，留出段净Sharpe至少高0.2、净Calmar至少高20%，且净年化收益至少高0.5个百分点；至少三个滚动年度中两个年度的净收益优于该参考。"
+      },
+      {
+        "id": "robustness",
+        "requirement": "至少70%预登记邻近参数在留出段净收益为正；主规则成本翻倍后净收益仍为正；主要优势不能仅来自一个年度。"
+      },
+      {
+        "id": "execution",
+        "requirement": "明确中国证券账户执行路径、当日回转限制、跨境节假日及溢价处理；模拟撮合可持续运行。不可把原六ETF替换成链上八ETF后沿用原资格。"
+      },
+      {
+        "id": "review",
+        "requirement": "在单独一轮复核中重新从冻结原始数据检查数据时点、现金/数量/费用和基准选择；保留反证。门槛通过只代表值得模拟跟踪。"
+      }
+    ],
+    "thresholdInterpretation": "以上数值是本次预先设定的研究筛选标准，不是行业统一标准、统计显著性的替代品或未来收益保证。不得为促进入池而在看完验证结果后降低门槛；修改需创建新版本并保留旧结论。",
+    "authorClaimCheck": "单独核验原帖年化约10%、回撤5%的主张，不能以通过较宽的模拟入池门槛宣称原主张成立。"
+  },
+  "trackingAfterAdmission": {
+    "mode": "PAPER_ONLY",
+    "start": "所有历史入池门槛通过后，下一个可观察交易时点从零开始；不补造历史前向记录。",
+    "record": [
+      "真实采集时间和行情时间",
+      "规则及数据哈希",
+      "持仓与闲置资金",
+      "信号及下一时点模拟撮合",
+      "费用及溢价",
+      "缺失/无法成交",
+      "组合净值与回撤",
+      "全部基准净值及相对收益"
+    ],
+    "reviewMinimumTradingDays": 90,
+    "reviewMinimumIndependentClosedCycles": 20,
+    "minimumsAreSufficientProof": false,
+    "reviewCadence": "每周复核；至少90个实际交易日且20个组合层去重闭合风险周期后再作阶段评价，低换手策略可能需要更久。",
+    "failurePolicy": "数据断档保留缺口；身份或会计错误暂停结论；日终回撤超过10%标记风险目标失守并复核，不自动修改规则。",
+    "liveTradingEligible": false
+  },
+  "notifications": "每天推进研究；只在里程碑、入池结论、重大反证或新增必要阻塞时在当前聊天反馈；重复阻塞不重复推送；到首轮评审日即使数据不足也出具阶段结论。",
+  "automationId": "Automation_49a14e13e57481918812d42760fd1754",
+  "automaticTradingEligible": false,
+  "lastResearchAttempt": {
+    "observedAt": "2026-11-16T13:47:51.928352+00:00",
+    "report": "docs/2026-11-16-six-etf-retry-progress.md",
+    "candidateUniverse": "config/research-goals/xhs-six-etf-candidate-universe.json",
+    "projectAccess": "READ_WRITE_VERIFIED",
+    "remoteDesktopMacStatus": "OFFLINE",
+    "historicalPriceAcquisition": "BLOCKED_OPERATION_NOT_PERMITTED",
+    "newHistoricalBars": 0,
+    "originalRulesObtained": false,
+    "newEvidence": [
+      "六类候选产品身份及上市依据",
+      "513100的2022-01-13份额拆分与停牌事件"
+    ],
+    "remainingBlockers": [
+      "原帖精确代码、公式、分仓与费用未取得",
+      "实际六ETF行情与完整公司行动、停复牌数据尚未采集"
+    ],
+    "resumePolicy": "续接本轮记录；数据不齐不运行入池评估，保留既定11月19日独立变体决策点与11月30日首轮评审目标"
+  }
+}

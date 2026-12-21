@@ -236,6 +236,17 @@ function status(config, state, now) {
 }
 export async function readAssetFundStatus({ stateDir, state, now = new Date() }) { return status(await readConfig(filePath(stateDir)), state || await readPersonalAssets({ stateDir }), now); }
 
+export async function disableAssetFund({ stateDir, entryId, revision, now = new Date() }) {
+  return locked(stateDir, async (config, persist) => {
+    const current = await readPersonalAssets({ stateDir });
+    if (current.revision !== revision) throw fail("资产版本已更新，请重新载入后核对。", 409);
+    const binding = config.bindings.find(row => row.entryId === entryId);
+    if (!binding) throw fail("未找到此自动估值绑定。", 404);
+    if (binding.enabled) { binding.enabled = false; await persist(); }
+    return status(config, current, now);
+  });
+}
+
 export async function configureAssetFund({ stateDir, entryId, isin, symbol, quantity, quantityBasis = "manual", confirmedOn, revision, fetchImpl = fetch, now, clock = now ? advancingClock(now) : () => new Date() }) {
   now ??= clock();
   if (!validInstrument({ isin, symbol }) || !validQuantity(quantity) || !validDate(confirmedOn) || confirmedOn > day(now)

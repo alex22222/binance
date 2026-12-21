@@ -74,7 +74,7 @@ test("dashboard logout clears this browser session without Basic fallback or tra
       assert.equal(health.headers.get("www-authenticate"), null);
       const page = await request("/assets", { headers });
       assert.equal(page.status, 303);
-      assert.equal(page.headers.get("location"), "/login");
+      assert.equal(page.headers.get("location"), "/login?next=%2Fassets");
     }
     assert.equal((await request("/login", { headers: { Cookie: cookie, Authorization: authorization } })).status, 200);
     const signedInAgain = await login(cookie, remember);
