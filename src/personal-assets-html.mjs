@@ -177,7 +177,7 @@ request().then(data => { show(data); ready = true; input.disabled = button.disab
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]);
 const OPERATION_STATUS = {
   ok: ["正常", "ok"], running: ["运行中", "info"], failed: ["失败", "bad"], stale: ["数据滞后", "warn"], attention: ["需关注", "warn"],
-  never: ["尚未运行", "muted"], finished: ["已结束", "muted"], missing: ["未安装", "bad"]
+  never: ["尚未运行", "muted"], finished: ["已结束", "muted"], missing: ["未安装", "bad"], unknown: ["未核实", "muted"]
 };
 const beijingTime = (iso) => iso ? new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso)).replace(/\//g, "-") : "—";
 function ageText(iso, nowMs) {
@@ -192,6 +192,11 @@ function ageText(iso, nowMs) {
 export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
   const nowMs = Date.parse(overview.generatedAt);
   const { renewal, counts } = overview;
+  if (overview.systemdError) {
+    // A failed systemd read also yields missing rows. Keep independently verified issues visible.
+    const tasks = overview.tasks.map(row => row.status === "missing" ? { ...row, status: "unknown" } : row);
+    overview = { ...overview, tasks };
+  }
   const pill = (status) => `<span class="op-pill ${OPERATION_STATUS[status]?.[1] || "muted"}">${OPERATION_STATUS[status]?.[0] || escapeHtml(status)}</span>`;
   const renewalTone = !renewal.verified ? "bad" : renewal.state === "ACTIVE" ? "ok" : renewal.state === "HALTED" ? "warn" : "bad";
   const dataCell = (row) => {
@@ -218,10 +223,11 @@ export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
       const target = issueTarget(row);
       return `<li data-status="${escapeHtml(row.status)}"><div><strong>${escapeHtml(row.label)}</strong>${pill(row.status)}<small class="mono">${escapeHtml(row.group)} · ${escapeHtml(row.unit)}</small></div><p>${escapeHtml(detail || "需要人工核对调度与产物。")}</p><p>${row.result === "success" && row.status === "stale" ? "任务成功，数据仍截至原时点；" : ""}${escapeHtml(issueImpact(row))}</p>${target ? `<a href="${target}">查看对应证据 →</a>` : '<small>尚无对应页面，请人工核对该任务产物。</small>'}</li>`;
     }).join("")}</ul></section>`
+    : overview.systemdError ? ""
     : `<section class="op-issues op-issues-clear" aria-label="当前问题"><div class="op-issues-head"><h2>当前问题 · 0</h2><p>此刻没有失败、授权异常或数据滞后；下表仍保留完整调度记录。</p></div></section>`;
   const groups = [...new Set(overview.tasks.map((row) => row.group))];
   const table = groups.map((group) => `<tbody><tr class="op-group"><th colspan="5">${escapeHtml(group)}</th></tr>${overview.tasks.filter((row) => row.group === group).map((row) => `<tr data-status="${escapeHtml(row.status)}"><td><strong>${escapeHtml(row.label)}</strong><small class="mono">${escapeHtml(row.unit)} · ${escapeHtml(row.cadence)}</small></td><td>${pill(row.status)}</td><td>${runCell(row)}</td><td>${dataCell(row)}</td><td><span class="num">${row.nextRunAt ? beijingTime(row.nextRunAt) : "—"}</span><small>${row.nextRunAt ? ageText(row.nextRunAt, nowMs) : row.status === "finished" ? "一次性任务" : ""}</small></td></tr>`).join("")}</tbody>`).join("");
-  const metric = (label, value, tone) => `<div class="op-metric ${tone}"><span>${label}</span><strong>${value}</strong></div>`;
+  const metric = (label, value, tone) => `<div class="op-metric ${overview.systemdError ? "" : tone}"><span>${label}</span><strong>${overview.systemdError ? "—" : value}</strong></div>`;
   const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
   return `<!doctype html><html lang="zh-CN"${themeAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="60"><meta name="color-scheme" content="light dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><title>运行总览 · HQ Capital</title>
 <style>${SITE_CSS}
