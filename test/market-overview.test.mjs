@@ -251,6 +251,23 @@ test("a futures quote at the close is still deduplicated when collected after th
   assert.ok(Math.abs(oil.change5d - (359 / 354 - 1) * 100) < 1e-9);
 });
 
+test("a futures live tail is still ignored after Yahoo rolls the trading period", async () => {
+  const report = await collectMarketOverview({ now: NOW, fetchImpl: responses({ "CL=F": body => {
+    const row = body.chart.result[0];
+    row.timestamp.push(row.meta.regularMarketTime);
+    row.meta.regularMarketPrice = 360;
+    row.indicators.quote[0].close.push(360);
+    const nextStart = Date.parse("2026-11-09T14:30:00Z") / 1000;
+    row.meta.currentTradingPeriod.regular = { start: nextStart, end: nextStart + 6.5 * 3600 };
+    return body;
+  } }) });
+  const oil = report.macroAssets.find(row => row.symbol === "CL=F");
+  assert.notEqual(oil.status, "FAILED");
+  assert.equal(oil.tailRowsIgnored, 1);
+  assert.equal(oil.history.length, 260);
+  assert.equal(oil.price, 360);
+});
+
 test("an overnight futures session counts once with or without a live tail past midnight", async () => {
   const now = Date.parse("2026-11-09T15:00:00Z"), start = Date.parse("2026-11-08T23:00:00Z") / 1000;
   const overnight = body => {

@@ -94,9 +94,11 @@ function parseChart(body, asset, fetched) {
   // Yahoo may append a live quote after the same session's labelled futures bar.
   // A session can cross midnight and its closing quote can arrive after the close.
   const inSession = stamp => stamp >= period.start && stamp <= period.end;
+  const sameLocalDay = timestamp(stamps.at(-1)) && timestamp(stamps.at(-2))
+    && localDate(stamps.at(-2) * 1000, zone) === localDate(stamps.at(-1) * 1000, zone);
   const tailRowsIgnored = future && stamps.length > 2 && timestamp(stamps.at(-1)) && timestamp(stamps.at(-2))
     && stamps.at(-1) > stamps.at(-2) && stamps.at(-1) * 1000 <= now
-    && inSession(stamps.at(-2)) && inSession(stamps.at(-1)) ? 1 : 0;
+    && ((inSession(stamps.at(-2)) && inSession(stamps.at(-1))) || sameLocalDay) ? 1 : 0;
   let previous = -Infinity, previousDate = "";
   const dailyStamps = tailRowsIgnored ? stamps.slice(0, -1) : stamps;
   const history = dailyStamps.map((stamp, position) => {
