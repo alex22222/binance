@@ -1,4 +1,5 @@
 import { SITE_CSS, siteHeader } from "./site-shell.mjs";
+import { SAFETY_CSS, safetyStatusHtml, safetyStatusScript } from "./dashboard-safety.mjs";
 
 export function dashboardStrongSignals(data, nowMs = Date.now()) {
   if (data.strategy?.activeStrategyId === "weekly-etf-dual-momentum-defense") return [];
@@ -16,7 +17,7 @@ export function dashboardStrongSignals(data, nowMs = Date.now()) {
   }).sort((a, b) => data.signals[b].trend15mPct / data.signals[b].atr15Pct - data.signals[a].trend15mPct / data.signals[a].atr15Pct);
 }
 
-export function liveDashboardHtml() {
+export function liveDashboardHtml({ safety } = {}) {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -24,8 +25,8 @@ export function liveDashboardHtml() {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <title>Agentic Wallet · 实时持仓</title>
-  <style>${SITE_CSS}
+  <title>币安执行 · HQ Capital</title>
+  <style>${SITE_CSS}${SAFETY_CSS}
     * { box-sizing: border-box; }
     .shell { width: min(1440px, calc(100% - 48px)); margin: 0 auto; }
     .top-command { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; margin-bottom: 20px; }
@@ -320,7 +321,8 @@ export function liveDashboardHtml() {
 <body>
   ${siteHeader("/", `<div class="badges"><span class="badge market-index-badge" id="marketIndexStatus"><span>纳斯达克</span><strong id="nasdaqIndex">—</strong></span><span class="badge" id="walletStatus" aria-live="polite"><span class="dot"></span><span>钱包 未检测</span></span><span class="badge" id="mode"><span class="dot"></span><span></span></span><span class="badge" id="health"><span class="dot"></span><span></span></span><div class="control-actions"><button class="control-button" id="autoApprovalToggle" type="button" role="switch" aria-checked="false">自动审批：关</button><button class="control-button stop" id="stopButton" type="button">停机</button><button class="control-button resume" id="resumeButton" type="button" hidden>恢复</button></div></div>`)}
   <main class="shell">
-    <div class="page-intro"><h1>交易总览</h1><p>账户概况 · 实时信号 · 执行监控</p></div>
+    <div class="page-intro" id="execution-status"><h1>币安执行</h1><p>账户概况 · 实时信号 · 执行监控</p></div>
+    ${safetyStatusHtml(safety)}
       <div class="top-command">
         <div class="top-stats"><span class="top-stat"><span>钱包总资产</span><strong id="walletBalance">—</strong></span><span class="top-stat"><span>可用余额</span><strong id="walletAvailableBalance">—</strong></span><span class="top-stat"><span>盈亏</span><strong class="green" id="realizedPnl">—</strong></span><span class="top-stat"><span>日亏余量</span><strong id="dailyLossRemaining">—</strong></span><span class="top-stat"><span>单笔上限</span><strong id="maxTrade">—</strong></span></div>
         <div class="top-asset-trend">
@@ -1601,7 +1603,7 @@ export function liveDashboardHtml() {
       }
     }
     document.getElementById("stopButton").addEventListener("click", async () => {
-      if (!window.confirm("确认立即停止交易守护进程？停机标记会持久保存，重启电脑后仍保持停止。")) return;
+      if (!window.confirm("确认急停？这会停止 Bot 自动退出监控和在途恢复，不撤回已提交的订单，不自动平仓。停机标记持久保存；仅暂停买入与急停不同。")) return;
       await fetch("/api/emergency-stop", { method: "POST" });
       await refresh();
     });
@@ -1710,6 +1712,7 @@ export function liveDashboardHtml() {
     refresh();
     setInterval(refresh, 3000);
   </script>
+  ${safetyStatusScript()}
 </body>
 </html>`;
 }

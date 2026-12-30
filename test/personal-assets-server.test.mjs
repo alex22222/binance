@@ -69,7 +69,7 @@ test("personal assets share Dashboard authentication and persist isolated review
       assert.equal(dashboard.status, 200, path);
       assert.equal(dashboard.headers.get("cache-control"), "no-store", path);
       const dashboardHtml = await dashboard.text();
-      assert.match(dashboardHtml, /<summary>智能钱包<\/summary><div class="site-submenu"><a href="\/dashboard" aria-current="page">交易总览<\/a>/, path);
+      assert.match(dashboardHtml, /<summary>智能钱包<\/summary><div class="site-submenu"><a href="\/dashboard" aria-current="page">钱包总览<\/a>/, path);
       assert.match(dashboardHtml, /id="wallet-okx"/, path);
     }
     for (const path of ["/dashboard", "/dashboard/"]) {
@@ -129,7 +129,7 @@ test("personal assets share Dashboard authentication and persist isolated review
     assert.equal(passwordResponse.status, 200);
     assert.equal(passwordResponse.headers.get("cache-control"), "no-store");
     const passwordHtml = await passwordResponse.text();
-    assert.match(html, /role="menuitem" href="\/assets\?settings=statement-passwords"/);
+    assert.match(html, /<details class="site-group site-settings">[\s\S]*?<a class="site-settings-item" href="\/assets\?settings=statement-passwords"/);
     assert.match(passwordHtml, /盈立香港[\s\S]*盈立新加坡/);
     assert.match(passwordHtml, /type="password"/);
     assert.doesNotMatch(passwordHtml, /\/assets\/app\.mjs|\/api\/assets\/ai/);
