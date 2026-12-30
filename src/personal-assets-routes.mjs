@@ -174,17 +174,20 @@ function renewalView(raw, nowMs) {
 export async function readOperationsOverview({ stateDir, now = new Date(), systemctl = runSystemctl, readText = readFile, listDirectory = readdir, statFile = stat, renewalPath = RENEWAL_STATUS_PATH } = {}) {
   const nowMs = now.getTime();
   const known = new Set(OPERATIONS_TASKS.map((task) => task.unit));
-  let systemdError = null;
+  let timerListError = null;
+  let systemdShowError = null;
   let extra = [];
   try {
     extra = [...new Set((await systemctl(["list-timers", "--all", "--no-legend", "--plain"])).match(/\bbinance[\w.-]*(?=\.timer\b)/g) || [])].filter((unit) => !known.has(unit));
-  } catch { systemdError = "无法读取 systemd 定时任务列表"; }
+  } catch { timerListError = "无法读取 systemd 定时任务列表"; }
   const tasks = [...OPERATIONS_TASKS, ...extra.map((unit) => ({ unit, group: "其他", label: unit, cadence: "—" }))];
   let units = new Map();
   try {
     units = parseSystemctlShow(await systemctl(["show", ...tasks.map((task) => `${task.unit}.service`), "--timestamp=unix", "--no-pager", "-p", SERVICE_PROPERTIES.join(",")]));
     for (const [id, fields] of parseSystemctlShow(await systemctl(["show", ...tasks.map((task) => `${task.unit}.timer`), "--no-pager", "-p", TIMER_PROPERTIES.join(",")]))) units.set(id, fields);
-  } catch { systemdError = "无法读取 systemd 运行状态"; }
+  } catch { systemdShowError = "无法读取 systemd 运行状态"; }
+  const systemdError = systemdShowError || timerListError;
+  const scheduleReadable = !systemdShowError;
   let renewal = { verified: false, state: null, reason: "STATUS_UNVERIFIED", checkedAt: null };
   try { renewal = renewalView(JSON.parse(await readText(renewalPath, "utf8")), nowMs); } catch {}
   const rows = await Promise.all(tasks.map(async (task) => {
@@ -214,7 +217,7 @@ export async function readOperationsOverview({ stateDir, now = new Date(), syste
     const renewalIssue = task.renewal && !(renewal.verified && renewal.state === "ACTIVE")
       ? (renewal.verified && renewal.state !== "ERROR" ? "attention" : "failed")
       : null;
-    row.status = systemdError ? (renewalIssue || "unknown")
+    row.status = systemdShowError ? (renewalIssue || "unknown")
       : timer.LoadState === "not-found" || !timer.Id ? "missing"
       : running ? "running"
       : service.LoadState === "not-found" && !row.nextRunAt ? "finished"
@@ -226,7 +229,7 @@ export async function readOperationsOverview({ stateDir, now = new Date(), syste
     return row;
   }));
   const counts = Object.fromEntries(["ok", "running", "failed", "stale", "attention", "never", "finished", "missing", "unknown"].map((status) => [status, rows.filter((row) => row.status === status).length]));
-  return { generatedAt: now.toISOString(), systemdError, renewal, counts, tasks: rows };
+  return { generatedAt: now.toISOString(), systemdError, scheduleReadable, renewal, counts, tasks: rows };
 }
 
 export async function handlePersonalAssetsRequest({ request, response, stateDir, requireAllowedOrigin }) {
