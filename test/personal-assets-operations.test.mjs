@@ -81,6 +81,16 @@ test("the run overview reports every timer's last run, next run, data date and a
   assert.deepEqual([result.renewal.verified, result.renewal.state, result.renewal.authorizationAllowed], [true, "ACTIVE", true]);
 });
 
+test("the issues panel distinguishes an unreadable schedule from an uninstalled timer", async () => {
+  const outage = operationsHtml(await overview({ fail: true }));
+  assert.match(outage, /无法读取 systemd 运行状态/);
+  assert.doesNotMatch(outage, /<(?:li|tr) data-status="missing"|当前问题 · 0|此刻没有失败/);
+  assert.match(outage, /失败 \/ 未安装<\/span><strong>—<\/strong>/);
+  assert.match(outage, /<tr data-status="unknown">.*?未核实/);
+  const known = operationsHtml(await overview({ timers: { "binance-agentic-monthly-research": { LoadState: "not-found" } } }));
+  assert.match(known, /<li data-status="missing">.*?未安装/);
+});
+
 test("failures, running jobs, stale data, unknown timers and unreadable outputs are each called out", async () => {
   const result = await overview({
     services: { "binance-agentic-trade-review": { Result: "exit-code", ExecMainStatus: "1" }, "binance-agentic-strategy-validation": { ActiveState: "activating" } },
