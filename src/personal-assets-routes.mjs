@@ -210,17 +210,22 @@ export async function readOperationsOverview({ stateDir, now = new Date(), syste
     // A trading-session date covers that whole day, so its age counts from the day's end.
     const dataTime = row.dataAsOf ? Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(row.dataAsOf) ? `${row.dataAsOf}T23:59:59Z` : row.dataAsOf) : NaN;
     const running = ["active", "activating", "reloading"].includes(service.ActiveState);
-    row.status = timer.LoadState === "not-found" || !timer.Id ? "missing"
+    // Renewal evidence comes from the status file, not from systemctl.
+    const renewalIssue = task.renewal && !(renewal.verified && renewal.state === "ACTIVE")
+      ? (renewal.verified && renewal.state !== "ERROR" ? "attention" : "failed")
+      : null;
+    row.status = systemdError ? (renewalIssue || "unknown")
+      : timer.LoadState === "not-found" || !timer.Id ? "missing"
       : running ? "running"
       : service.LoadState === "not-found" && !row.nextRunAt ? "finished"
       : service.Result && service.Result !== "success" ? "failed"
-      : task.renewal && !(renewal.verified && renewal.state === "ACTIVE") ? (renewal.verified && renewal.state !== "ERROR" ? "attention" : "failed")
-      : !row.startedAt && !row.lastTriggerAt ? "never"
+      : renewalIssue
+      || (!row.startedAt && !row.lastTriggerAt ? "never"
       : task.staleHours && Number.isFinite(dataTime) && nowMs - dataTime > task.staleHours * 3_600_000 ? "stale"
-      : "ok";
+      : "ok");
     return row;
   }));
-  const counts = Object.fromEntries(["ok", "running", "failed", "stale", "attention", "never", "finished", "missing"].map((status) => [status, rows.filter((row) => row.status === status).length]));
+  const counts = Object.fromEntries(["ok", "running", "failed", "stale", "attention", "never", "finished", "missing", "unknown"].map((status) => [status, rows.filter((row) => row.status === status).length]));
   return { generatedAt: now.toISOString(), systemdError, renewal, counts, tasks: rows };
 }
 
