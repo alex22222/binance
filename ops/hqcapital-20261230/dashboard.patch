@@ -1,0 +1,654 @@
+diff --git a/dashboard-release-files.mjs b/dashboard-release-files.mjs
+index 5815877..f00aafd 100644
+--- a/dashboard-release-files.mjs
++++ b/dashboard-release-files.mjs
+@@ -8,3 +8,3 @@ export const hookModules = [
+   "okx-agentic-html.mjs", "agentic-wallet-overview.mjs", "agentic-wallet-html.mjs", "agentic-wallet-client.mjs",
+-  "strategy-research.mjs", "strategy-lab-html.mjs", "strategy-daily.mjs", "fund-manager-html.mjs",
++  "strategy-mock-html.mjs", "strategy-research.mjs", "strategy-lab-html.mjs", "strategy-daily.mjs", "fund-manager-html.mjs",
+   "okx-desk-ledger.mjs", "okx-desk-html.mjs", "personal-assets-history.mjs", "personal-assets-insights.mjs",
+diff --git a/src/dashboard-navigation.mjs b/src/dashboard-navigation.mjs
+index d6e2a4c..a5d16fc 100644
+--- a/src/dashboard-navigation.mjs
++++ b/src/dashboard-navigation.mjs
+@@ -10,3 +10,3 @@ const parameters = {
+   "/dashboard": { view: /^execution$/, wallet: /^(binance|okx)$/ },
+-  "/operations": {}, "/health/daily": { range: /^(7d|30d)$/ }, "/strategies": {}, "/reviews": { period: /^(7d|30d|90d|all)$/ },
++  "/operations": {}, "/health/daily": { range: /^(7d|30d)$/ }, "/strategy": {}, "/strategies": {}, "/reviews": { period: /^(7d|30d|90d|all)$/ },
+   "/fund-manager": { date: /^\d{4}-\d{2}-\d{2}$/, edition: /^(daily|preview)$/ },
+diff --git a/src/live-dashboard-html.mjs b/src/live-dashboard-html.mjs
+index ca87ec8..eee1196 100644
+--- a/src/live-dashboard-html.mjs
++++ b/src/live-dashboard-html.mjs
+@@ -323,3 +323,5 @@ export function liveDashboardHtml({ safety } = {}) {
+   <main class="shell">
+-    <div class="page-intro" id="execution-status"><h1>币安执行</h1><p>账户概况 · 实时信号 · 执行监控</p></div>
++    <div class="page-intro" id="execution-status"><h1>币安执行</h1><p><span id="heartbeat">正在读取执行状态…</span> · <a href="/strategy">模拟策略复盘</a></p></div>
++    <div id="controlResult" class="approval-result" role="status"></div>
++    <div id="executionWarning" class="approval-result" role="alert"></div>
+     ${safetyStatusHtml(safety)}
+@@ -766,3 +768,13 @@ export function liveDashboardHtml({ safety } = {}) {
+     let recentActionRecords = [];
+-    let submittedApprovalId = null;
++    let approvalKey;
++    const decisionStates = new Map();
++    const approvalLabels = {
++      PENDING_CONFIRMATION: "等待逐笔确认", APPROVED_PENDING_REVALIDATION: "已批准，待复核",
++      AUTO_APPROVED_REVALIDATING: "自动复核中", REJECTED: "已拒绝", EXPIRED: "已过期",
++      SUBMITTING: "正在记录决定", UNVERIFIED: "回执未核实", FAILED: "决策未记录"
++    };
++    function hasHeartbeat(data) {
++      return Number.isFinite(data.health.heartbeatAgeMs) && data.health.heartbeatAgeMs >= 0 &&
++        Date.parse(data.health.updatedAt) <= Date.parse(data.generatedAt);
++    }
+     let approvalExpanded = false;
+@@ -958,6 +970,18 @@ export function liveDashboardHtml({ safety } = {}) {
+           : [];
+-      if (!positions.length) {
+-        const copy = data.pendingOrder ? "处理中：" + data.pendingOrder.side + " " + data.pendingOrder.symbol : "空仓";
+-        root.append(el("div", "empty", copy));
+-        return;
++      const order = data.pendingOrder;
++      if (order) {
++        const labels = {
++          SUBMITTING: "提交中，尚未确认", SUBMITTED: "已提交，等待成交结果",
++          AMBIGUOUS: "提交结果不明，等待核对。请勿重复下单。",
++          REVIEW_REQUIRED: "需人工核对订单记录，核实前请勿重试。"
++        };
++        const pending = el("div", "approval");
++        pending.append(el("strong", "gold", [order.side, order.symbol, labels[order.status] || "订单状态待核实"].filter(Boolean).join(" · ")),
++          el("div", "contract", order.orderId ? "订单号 " + order.orderId : "意图编号 " + (order.intentId || "—")));
++        if (order.reviewReason) pending.append(el("div", "contract", order.reviewReason));
++        root.append(pending);
++      }
++      if (!positions.length && !order) {
++        root.append(el("div", "empty", !hasHeartbeat(data) ? "尚无有效心跳，持仓待核实" :
++          data.health.status === "RUNNING" ? "空仓" : "上次记录为空仓"));
+       }
+@@ -1006,3 +1030,3 @@ export function liveDashboardHtml({ safety } = {}) {
+           const cell = el("div", "position-cell" + (className ? " " + className : ""));
+-          cell.append(el("span", "label", label), el("strong", label === "预估净盈亏" ? (position.unrealizedPnlUsdt >= 0 ? "green" : "red") : "", value));
++          cell.append(el("span", "label", label), el("strong", label === "预估净盈亏" && position.unrealizedPnlUsdt != null ? (position.unrealizedPnlUsdt >= 0 ? "green" : "red") : "", value));
+           row.append(cell);
+@@ -1017,6 +1041,22 @@ export function liveDashboardHtml({ safety } = {}) {
+       const approvalSummary = document.getElementById("approvalSummary");
+-      root.replaceChildren();
+       const request = data.approvalRequest;
+-      approvalSection.classList.toggle("has-approval", Boolean(request));
+-      approvalCount.textContent = request ? "1" : "0";
++      const id = request?.approvalId;
++      const receipt = id && data.recentActions?.find((item) =>
++        item.event === "trade_approval" && item.details?.requestedBy === "dashboard" &&
++        item.details.approvalId === id && ["approved", "rejected"].includes(item.status));
++      if (receipt) decisionStates.set(id, { status: receipt.status === "approved" ? "APPROVED_PENDING_REVALIDATION" : "REJECTED" });
++      const state = decisionStates.get(id);
++      const confirmed = ["APPROVED_PENDING_REVALIDATION", "REJECTED"].includes(request?.displayStatus);
++      const status = confirmed ? request.displayStatus : state?.status || request?.displayStatus;
++      const canDecide = Boolean(id && request.canDecide && status === "PENDING_CONFIRMATION");
++      const canApprove = canDecide && request.canApprove !== false;
++      const key = JSON.stringify([request, data.strategy.slippagePct, data.pendingOrder, status, state?.message]);
++      if (request && key === approvalKey && root.querySelector(".approval")?.dataset.approvalId === id) {
++        if (canDecide) root.querySelector(".badge").textContent = "过期倒计时 " + countdown(request.expiresAt);
++        return;
++      }
++      approvalKey = key;
++      root.replaceChildren();
++      approvalSection.classList.toggle("has-approval", canDecide);
++      approvalCount.textContent = canDecide ? "1" : "0";
+       if (!request) {
+@@ -1029,16 +1069,14 @@ export function liveDashboardHtml({ safety } = {}) {
+             : "当前为 SHADOW 模拟：候选即使通过也只会模拟，不会生成真实确认按钮。"
+-          : "暂无待确认订单";
++          : !hasHeartbeat(data) ? "等待机器人上报审批状态" : "暂无待确认订单";
+         approvalSummary.textContent = copy;
+         root.append(el("div", "empty", copy));
+-        submittedApprovalId = null;
+         return;
+       }
+-      currentApprovalId = request.approvalId;
+-      const summaryStatus = request.automaticallyApproved
+-        ? "自动复核中"
+-        : request.canDecide
+-          ? "等待逐笔确认"
+-          : request.displayStatus;
++      if (id !== currentApprovalId) setApprovalExpanded(canDecide);
++      currentApprovalId = id;
++      const summaryStatus = approvalLabels[status] || status || "状态待核实";
+       approvalSummary.textContent = request.side + " " + request.symbol + " · " + summaryStatus;
+       const panel = el("div", "approval");
++      panel.dataset.approvalId = id;
++      panel.dataset.status = status;
+       const head = el("div", "approval-head");
+@@ -1049,12 +1087,4 @@ export function liveDashboardHtml({ safety } = {}) {
+       );
+-      const statusText = request.automaticallyApproved
+-        ? "自动复核中"
+-        : request.canDecide
+-          ? "过期倒计时 " + countdown(request.expiresAt)
+-          : request.displayStatus;
+-      head.append(identity, el(
+-        "span",
+-        "badge " + (request.canDecide || request.automaticallyApproved ? "gold" : "red"),
+-        statusText
+-      ));
++      const statusText = canDecide ? "过期倒计时 " + countdown(request.expiresAt) : summaryStatus;
++      head.append(identity, el("span", "badge " + (["REJECTED", "EXPIRED", "FAILED"].includes(status) ? "red" : "gold"), statusText));
+       panel.append(head);
+@@ -1093,3 +1123,3 @@ export function liveDashboardHtml({ safety } = {}) {
+       panel.append(addresses);
+-      if (request.automaticallyApproved) {
++      if (status === "AUTO_APPROVED_REVALIDATING") {
+         panel.append(el(
+@@ -1100,3 +1130,2 @@ export function liveDashboardHtml({ safety } = {}) {
+         root.append(panel);
+-        submittedApprovalId = null;
+         return;
+@@ -1119,17 +1148,47 @@ export function liveDashboardHtml({ safety } = {}) {
+       reject.type = "button";
+-      const alreadySubmitted = submittedApprovalId === request.approvalId;
++      const message = el("div", "approval-result");
++      message.setAttribute("role", "status");
++      message.textContent = status === "APPROVED_PENDING_REVALIDATION" ? "审批已提交，等待机器人复核。尚未确认成交。"
++        : status === "REJECTED" ? "已拒绝本次交易"
++        : state?.message || (canApprove ? "确认即表示已自行研究并核对本笔交易。复核通过后将提交真实交易，链上操作不可撤销。"
++          : canDecide ? "当前仅可拒绝，请核对运行状态。" : summaryStatus + "，无需重复操作。");
+       const updateApproveState = () => {
+-        approve.disabled = !request.canDecide || alreadySubmitted || (requiresAuditAcknowledgement && !auditAcknowledgement.checked);
++        approve.disabled = !canApprove || (requiresAuditAcknowledgement && !auditAcknowledgement.checked);
+       };
++      if (auditAcknowledgement) auditAcknowledgement.disabled = !canApprove;
+       updateApproveState();
+-      reject.disabled = !request.canDecide || alreadySubmitted;
++      reject.disabled = !canDecide;
+       auditAcknowledgement?.addEventListener("change", updateApproveState);
+-      approve.addEventListener("click", () => decideApproval(request, "APPROVE", auditAcknowledgement?.checked === true));
+-      reject.addEventListener("click", () => decideApproval(request, "REJECT"));
+-      actions.append(approve, reject);
+-      panel.append(actions, el(
+-        "div",
+-        "approval-result",
+-        alreadySubmitted ? "已提交，等待复核" : ""
+-      ));
++      const submit = async (decision) => {
++        if (decisionStates.has(id) || (decision === "APPROVE" ? approve : reject).disabled) return;
++        decisionStates.set(id, { status: "SUBMITTING", message: "正在记录本次决定…" });
++        approve.disabled = reject.disabled = true;
++        if (auditAcknowledgement) auditAcknowledgement.disabled = true;
++        message.textContent = "正在记录本次决定…";
++        try {
++          const result = await decideApproval(request, decision, auditAcknowledgement?.checked === true);
++          decisionStates.set(id, { status: result.status });
++        } catch (error) {
++          decisionStates.set(id, { status: error.message.startsWith("决策未记录") ? "FAILED" : "UNVERIFIED", message: error.message });
++        }
++        if (currentApprovalId === id && root.querySelector(".approval") === panel) {
++          renderApproval(data);
++          renderWorkflow(data);
++        }
++        await refresh();
++      };
++      approve.addEventListener("click", () => submit("APPROVE"));
++      reject.addEventListener("click", () => submit("REJECT"));
++      if (["FAILED", "UNVERIFIED"].includes(status)) {
++        const recheck = el("button", "control-button", "重新核对状态");
++        recheck.type = "button";
++        recheck.addEventListener("click", () => {
++          decisionStates.delete(id);
++          refresh();
++        });
++        actions.append(recheck);
++      } else {
++        actions.append(approve, reject);
++      }
++      panel.append(actions, message);
+       root.append(panel);
+@@ -1138,2 +1197,3 @@ export function liveDashboardHtml({ safety } = {}) {
+       const response = await fetch("/api/approval-decision", {
++        signal: AbortSignal.timeout(10000),
+         method: "POST",
+@@ -1147,11 +1207,10 @@ export function liveDashboardHtml({ safety } = {}) {
+         })
+-      });
+-      const result = await response.json();
+-      if (!response.ok) {
+-        const message = document.getElementById("approval").querySelector(".approval-result");
+-        if (message) message.textContent = "决策未记录：" + (result.error || "HTTP " + response.status);
+-        return;
++      }).catch(() => null);
++      const result = await response?.json().catch(() => null);
++      if (response?.status === 400 || response?.status === 409) throw new Error("决策未记录，审批条件已变化。请核对最新状态。");
++      const expected = decision === "APPROVE" ? "APPROVED_PENDING_REVALIDATION" : "REJECTED";
++      if (!response?.ok || result?.success !== true || result.status !== expected || result.approvalId !== request.approvalId || result.decision !== decision) {
++        throw new Error("决策结果尚未核实，请先核对审批记录，勿重复提交。");
+       }
+-      submittedApprovalId = request.approvalId;
+-      await refresh();
++      return result;
+     }
+@@ -1471,11 +1530,10 @@ export function liveDashboardHtml({ safety } = {}) {
+       root.replaceChildren();
+-      const stage = data.health.status !== "RUNNING"
+-        ? -1
+-        : data.pendingOrder
+-          ? 4
+-          : data.approvalRequest
+-            ? 3
+-            : data.positions?.length || data.position
+-              ? 5
+-              : 0;
++      const status = document.getElementById("approval").querySelector(".approval")?.dataset.status;
++      const review = ["APPROVED_PENDING_REVALIDATION", "AUTO_APPROVED_REVALIDATING"].includes(status);
++      const uncertain = ["REVIEW_REQUIRED", "AMBIGUOUS"].includes(data.pendingOrder?.status);
++      const stage = !hasHeartbeat(data) || data.health.status !== "RUNNING" || uncertain ? -1
++        : data.pendingOrder || review ? 4
++        : status === "PENDING_CONFIRMATION" ? 3
++        : status ? -1
++        : data.positions?.length || data.position ? 5 : 0;
+       const steps = data.strategy?.activeStrategyId === WEEKLY_ETF_STRATEGY_ID
+@@ -1483,7 +1541,6 @@ export function liveDashboardHtml({ safety } = {}) {
+         : ["15分钟扫描", "趋势/成本/审计", "创建订单", "逐笔确认", "复核并执行", "60秒退出检查"];
+-      const approvalStageCopy = data.approvalRequest
+-        ? "1 笔待确认"
+-        : "暂无待确认";
++      const approvalStageCopy = approvalLabels[status] || status || (hasHeartbeat(data) ? "暂无待确认" : "等待上报");
+       const workflowStatus = document.getElementById("workflowStatus");
+-      workflowStatus.textContent = stage < 0 ? "交易守护未运行" : "当前：" + steps[stage];
++      workflowStatus.textContent = uncertain ? "订单待核对" : stage >= 0 ? "当前：" + steps[stage]
++        : data.health.emergencyStop?.active ? "已紧急停机" : status ? approvalStageCopy : "执行状态待核实";
+       workflowStatus.className = "signal-context" + (stage < 0 ? " red" : " gold");
+@@ -1541,5 +1598,9 @@ export function liveDashboardHtml({ safety } = {}) {
+     }
++    let refreshNumber = 0;
++    let lastApplied = 0;
+     async function refresh() {
++      const number = ++refreshNumber;
+       try {
+         const response = await fetch("/api/snapshot", { cache: "no-store", signal: AbortSignal.timeout(15000) });
++        if (number < lastApplied) return;
+         if (response.status === 401) { location.assign("/login"); return; }
+@@ -1547,2 +1608,17 @@ export function liveDashboardHtml({ safety } = {}) {
+         const data = await response.json();
++        if (number < lastApplied) return;
++        lastApplied = number;
++        const validHeartbeat = hasHeartbeat(data);
++        if (!validHeartbeat && data.health.status === "RUNNING") data.health.status = "WAITING";
++        document.getElementById("heartbeat").textContent = validHeartbeat ? "上次心跳 " + time(data.health.updatedAt) : "尚无有效心跳";
++        document.getElementById("executionWarning").textContent = data.health.emergencyStop?.active
++          ? "已紧急停机，自动退出监控和在途恢复已暂停。不会自动平仓或撤单。"
++          : data.pendingOrder?.status === "REVIEW_REQUIRED" ? "订单需要人工核对，请勿重复下单。"
++          : !validHeartbeat ? "尚无有效心跳，当前持仓及盈亏待核实。"
++          : data.health.status === "STALE" ? "心跳已过期，以下仅为上次记录。"
++          : data.health.lastError || "";
++        if (!validHeartbeat) {
++          for (const key of ["realizedPnlUsdt", "dailyLossUsedUsdt", "dailyLossUsedPct", "dailyLossRemainingUsdt",
++            "openRiskUsdt", "openRiskToDailyLimitPct", "disasterRiskUsdt"]) data.risk[key] = null;
++        }
+         autoApprovalEnabled = data.autoApproval?.enabled === true;
+@@ -1557,3 +1633,3 @@ export function liveDashboardHtml({ safety } = {}) {
+         health.querySelector("span:last-child").textContent = data.health.status;
+-        const halted = data.health.status === "HALTED";
++        const halted = data.health.emergencyStop?.active === true;
+         const authRequired = data.health.status === "AUTH_REQUIRED";
+@@ -1578,7 +1654,9 @@ export function liveDashboardHtml({ safety } = {}) {
+         const realizedPnl = document.getElementById("realizedPnl");
+-        realizedPnl.textContent = (data.risk.realizedPnlUsdt >= 0 ? "+" : "") + money(data.risk.realizedPnlUsdt) + " USDT";
+-        realizedPnl.className = data.risk.realizedPnlUsdt >= 0 ? "green" : "red";
+-        realizedPnl.title = "毛盈亏 " + money(data.risk.realizedGrossPnlUsdt) +
++        const pnl = data.risk.realizedPnlUsdt;
++        realizedPnl.textContent = pnl == null ? "—" : (pnl >= 0 ? "+" : "") + money(pnl) + " USDT";
++        realizedPnl.className = pnl == null ? "" : pnl >= 0 ? "green" : "red";
++        realizedPnl.title = pnl == null ? "盈亏待核实" : "毛盈亏 " + money(data.risk.realizedGrossPnlUsdt) +
+           " USDT · Gas -" + money(data.risk.gasCostUsdt) + " USDT · 当前显示净盈亏";
+-        document.getElementById("dailyLossRemaining").textContent = money(data.risk.dailyLossRemainingUsdt) + " USDT";
++        const remaining = data.risk.dailyLossRemainingUsdt;
++        document.getElementById("dailyLossRemaining").textContent = remaining == null ? "—" : money(remaining) + " USDT";
+         const maxTrade = document.getElementById("maxTrade");
+@@ -1597,2 +1675,9 @@ export function liveDashboardHtml({ safety } = {}) {
+       } catch (error) {
++        if (number < lastApplied) return;
++        lastApplied = number;
++        approvalKey = null;
++        document.getElementById("approval").querySelectorAll("input,button").forEach((control) => { control.disabled = true; });
++        document.getElementById("resumeButton").hidden = true;
++        document.getElementById("executionWarning").textContent = "刷新失败，当前状态无法核实。页面仅保留上次记录，逐笔审批已暂停。";
++        document.getElementById("workflowStatus").textContent = "状态待核实";
+         renderSignalTicker({ marketSession: "regular", health: { status: "STALE" } }, []);
+@@ -1600,3 +1685,3 @@ export function liveDashboardHtml({ safety } = {}) {
+         health.className = "badge red";
+-        health.querySelector("span:last-child").textContent = "DASHBOARD ERROR";
++        health.querySelector("span:last-child").textContent = "刷新失败";
+         document.getElementById("lastError").textContent = error.message;
+@@ -1604,7 +1689,29 @@ export function liveDashboardHtml({ safety } = {}) {
+     }
+-    document.getElementById("stopButton").addEventListener("click", async () => {
+-      if (!window.confirm("确认急停？这会停止 Bot 自动退出监控和在途恢复，不撤回已提交的订单，不自动平仓。停机标记持久保存；仅暂停买入与急停不同。")) return;
+-      await fetch("/api/emergency-stop", { method: "POST" });
++    async function changeStop(stop) {
++      const question = stop
++        ? "确认急停？这会停止 Bot 自动退出监控和在途恢复，不撤回已提交的订单，不自动平仓。停机标记持久保存；仅暂停买入与急停不同。"
++        : "确认解除紧急停机？此操作不会自动启动交易进程。";
++      if (!window.confirm(question)) return;
++      const stopButton = document.getElementById("stopButton");
++      const resumeButton = document.getElementById("resumeButton");
++      const message = document.getElementById("controlResult");
++      stopButton.disabled = resumeButton.disabled = true;
++      message.textContent = "正在核对停机状态…";
++      try {
++        const response = await fetch(stop ? "/api/emergency-stop" : "/api/emergency-resume", {
++          method: "POST", signal: AbortSignal.timeout(10000),
++          headers: { "Content-Type": "application/json" },
++          body: stop ? undefined : JSON.stringify({ confirm: "RESUME" })
++        });
++        const result = await response.json();
++        if (!response.ok || result?.success !== true || result.emergencyStop !== stop) throw new Error();
++        message.textContent = stop ? "紧急停机标记已写入，不会自动平仓或撤单。" : "停机标记已解除，交易进程未自动启动。请核对新心跳。";
++      } catch {
++        message.textContent = "停机操作结果未核实，请核对最新状态。";
++      }
+       await refresh();
+-    });
++      stopButton.disabled = resumeButton.disabled = false;
++    }
++    document.getElementById("stopButton").addEventListener("click", () => changeStop(true));
++    document.getElementById("resumeButton").addEventListener("click", () => changeStop(false));
+     document.getElementById("walletLoginStart").addEventListener("click", startWalletLogin);
+@@ -1638,11 +1745,2 @@ export function liveDashboardHtml({ safety } = {}) {
+     });
+-    document.getElementById("resumeButton").addEventListener("click", async () => {
+-      if (!window.confirm("确认解除紧急停机？此操作不会自动启动交易进程。")) return;
+-      await fetch("/api/emergency-resume", {
+-        method: "POST",
+-        headers: { "Content-Type": "application/json" },
+-        body: JSON.stringify({ confirm: "RESUME" })
+-      });
+-      await refresh();
+-    });
+     [["股票", "Stock"], ["ETF", "Etf"]].forEach(([type, suffix]) => {
+diff --git a/src/personal-assets-routes.mjs b/src/personal-assets-routes.mjs
+index 5425764..a97b348 100644
+--- a/src/personal-assets-routes.mjs
++++ b/src/personal-assets-routes.mjs
+@@ -22,2 +22,3 @@ import { agenticWalletHtml } from "./agentic-wallet-html.mjs";
+ import { readDashboardSafety, safetyStatusHtml, safetyRenewal } from "./dashboard-safety.mjs";
++import { loadStrategyDashboard } from "./strategy-mock-html.mjs";
+ import { liveDashboardHtml } from "./live-dashboard-html.mjs";
+@@ -544,2 +545,20 @@ export async function handlePersonalAssetsRequest({ request, response, stateDir,
+   }
++  if (path === "/strategy" || path === "/strategy/") {
++    if (request.method !== "GET") { json(response, { error: "模拟复盘仅支持读取。" }, 405); return true; }
++    const nonce = randomBytes(16).toString("base64");
++    let html;
++    try {
++      html = await loadStrategyDashboard(process.env.BOT_CONFIG || "config.json", { stateDir, nonce });
++    } catch {
++      response.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
++      response.end('模拟复盘暂时无法读取。请稍后重试，或<a href="/dashboard?view=execution">返回执行看板</a>。');
++      return true;
++    }
++    response.writeHead(200, {
++      "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
++      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
++    });
++    response.end(html);
++    return true;
++  }
+   // Render execution presentation here; all actions and gates still use the
+diff --git a/src/personal-health-html.mjs b/src/personal-health-html.mjs
+index 2ed712b..8c40cd1 100644
+--- a/src/personal-health-html.mjs
++++ b/src/personal-health-html.mjs
+@@ -137,3 +137,3 @@ function dayItem(day) {
+
+-function archiveCell(year, key, item) {
++function archiveCell({ year, date }, key, item) {
+   const missing = !item || item.status === "missing";
+@@ -143,3 +143,3 @@ function archiveCell(year, key, item) {
+   const value = missing ? "未查" : item.value;
+-  return `<td data-year="${year}" data-metric="${escape(key)}"${klass ? ` class="${klass}"` : ""}><span class="health-year">${year}</span>${escape(value)}${note}</td>`;
++  return `<td data-year="${year}" data-metric="${escape(key)}"${klass ? ` class="${klass}"` : ""}><span class="health-year">${escape(date)}</span>${escape(value)}${note}</td>`;
+ }
+@@ -152,3 +152,3 @@ function archiveTable(kind, rows, checkups, field) {
+     const unit = row.unit ? `<span>${escape(row.unit)}</span>` : "";
+-    const cells = checkups.map((item) => archiveCell(item.year, row.key, item[field][row.key])).join("");
++    const cells = checkups.map((item) => archiveCell(item, row.key, item[field][row.key])).join("");
+     return `<tr><th scope="row">${escape(row.label)}${unit}</th>${cells}</tr>`;
+@@ -204,5 +204,12 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
+   const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
+-  const rangeLink = (value, label) => `<a href="/health/daily?range=${value}"${value === selected ? ' aria-current="true"' : ""}>${label}</a>`;
++  const rangeLink = (value, label) => `<a href="/health/daily?range=${value}#health-trends-title"${value === selected ? ' aria-current="true"' : ""}>${label}</a>`;
++  const sections = latest || (archive && !archive.unavailable) ? `<nav class="health-sections" aria-label="健康目录">
++    <a href="#health-top">顶部</a>
++    ${latest ? '<a href="#health-trends-title">趋势</a>' : ""}
++    ${archive ? '<a href="#health-archive-title">体检</a>' : ""}
++    ${archive?.disclaimer || archive?.suggestions?.length ? '<a href="#health-advice-title">建议</a>' : ""}
++    ${latest ? '<a href="#health-log-title">明细</a>' : ""}
++  </nav>` : "";
+   const body = latest ? `<section aria-labelledby="health-latest-title">
+-      <header class="health-section-head"><div><p class="health-meta">Apple Health · 北京时间</p>
++      <header class="health-section-head"><div><p class="health-meta">Apple Health · 北京时间${latest.date < end ? " · 今日暂无日报" : ""}</p>
+         <h1 id="health-latest-title">最新日报 <time datetime="${escape(latest.date)}">${escape(latest.date)}</time></h1></div></header>
+@@ -213,3 +220,4 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
+       <nav class="health-range" aria-label="趋势区间">${rangeLink("7d", "7 天")}${rangeLink("30d", "30 天")}</nav></header>
+-      <div class="health-charts">${CHARTS.map((item) => chart(windowDays, item, end, selected)).join("")}</div>
++      ${windowDays.length ? `<div class="health-charts">${CHARTS.map((item) => chart(windowDays, item, end, selected)).join("")}</div>`
++        : `<p class="health-blank">近 ${selected === "30d" ? 30 : 7} 天没有日报。<a href="#health-log-title">查看逐日明细</a></p>`}
+       <p class="health-footnote">截至 ${escape(end)}（北京时间） · 缺测日期留空</p>
+@@ -225,3 +233,13 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
+   return `<!doctype html><html lang="zh-CN"${themeAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>个人健康 · HQ Capital</title><style>${SITE_CSS}
+-.health-wrap{box-sizing:border-box;max-width:var(--content-width);margin:0 auto;padding:32px 24px 72px;display:grid;gap:28px;font-variant-numeric:tabular-nums}
++html{scroll-padding-top:154px}
++.health-sections{display:flex;align-items:center;gap:12px;max-width:var(--content-width);margin:10px auto 0;padding:2px 16px;box-sizing:border-box;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);position:sticky;top:86px;z-index:3;justify-content:center}
++.health-sections a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border-radius:var(--radius-sm);font-weight:650;color:var(--muted);text-decoration:none}
++.health-sections a:hover{background:var(--surface-2);color:var(--text)}
++.health-sections a:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
++@media(max-width:1120px){
++.site-header{position:relative;top:auto}
++.health-sections{top:0}
++html{scroll-padding-top:68px}
++}
++.health-wrap{box-sizing:border-box;max-width:var(--content-width);margin:0 auto;padding:32px 24px 72px;display:grid;gap:28px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+ .health-wrap>section{min-width:0}
+@@ -283,2 +301,3 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
+ .health-blank{padding:24px}
++.health-blank a{color:var(--brand-strong)}
+ .health-blank p:last-child{margin-top:8px;color:var(--muted)}
+@@ -328,2 +347,4 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
+ .site-actions{order:1;width:auto;margin-left:auto}.site-nav{gap:2px}.site-nav>a,.site-nav>.site-group>summary{padding-inline:8px}
++.health-sections{margin:8px 14px 0;padding:4px;gap:4px}
++.health-sections a{padding-inline:8px}
+ .health-wrap{padding:22px 14px 48px;gap:24px}
+@@ -334,3 +355,3 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
+ .health-day summary{grid-template-columns:1fr 10px;gap:2px 10px;padding:12px 14px}
+-.health-day summary span{grid-column:1}.health-day summary::after{grid-column:2;grid-row:1/3}
++.health-day summary span{grid-column:1;text-wrap:pretty}.health-day summary::after{grid-column:2;grid-row:1/3}
+ .health-metrics{grid-template-columns:1fr;padding:14px}
+@@ -340,3 +361,4 @@ export function personalHealthHtml({ days = [], range = "7d", today, theme = "li
+ }
+-</style></head><body>${siteHeader("/health/daily", "", { theme, returnTo: `/health/daily?range=${selected}` })}
++</style></head><body id="health-top">${siteHeader("/health/daily", "", { theme, returnTo: `/health/daily?range=${selected}` })}
++${sections}
+ <main class="health-wrap">${bodyWithArchive}</main></body></html>`;
+diff --git a/src/strategy-mock-html.mjs b/src/strategy-mock-html.mjs
+index 2182249..01498e7 100644
+--- a/src/strategy-mock-html.mjs
++++ b/src/strategy-mock-html.mjs
+@@ -1,10 +1,8 @@
+-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+-import { dirname, resolve } from "node:path";
+-import { fileURLToPath } from "node:url";
++import { createReadStream } from "node:fs";
++import { readFile, readdir } from "node:fs/promises";
++import { resolve } from "node:path";
++import { createInterface } from "node:readline";
+
+-const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+-const outputPath = resolve(projectRoot, "artifacts", "strategy-mock-dashboard.html");
+-
+-async function loadLatestMock() {
+-  const mockDirectory = resolve(projectRoot, "state", "mock-trades");
++async function loadLatestMock(stateDir) {
++  const mockDirectory = resolve(stateDir, "mock-trades");
+   const files = await readdir(mockDirectory).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error));
+@@ -18,11 +16,18 @@ async function loadLatestMock() {
+
++// The shared trace exceeds the memory budget for a single JS string. Keep
++// only the latest completed mock and share one scan across concurrent readers.
++let cached;
+ async function loadTimeline(runId, traceFile) {
+-  const content = await readFile(resolve(projectRoot, traceFile), "utf8")
+-    .catch((error) => error.code === "ENOENT" ? "" : Promise.reject(error));
+-  return content
+-    .split("\n")
+-    .filter(Boolean)
+-    .map((line) => JSON.parse(line))
+-    .filter((record) => record.runId === runId)
+-    .sort((left, right) => left.sequence - right.sequence);
++  const events = [];
++  const stream = createReadStream(traceFile, { encoding: "utf8" });
++  try {
++    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
++      if (!line.includes(runId)) continue;
++      const { runId: id, sequence, timestamp, event, status } = JSON.parse(line);
++      if (id === runId) events.push({ sequence, timestamp, event, status });
++    }
++  } catch (error) {
++    if (error.code !== "ENOENT") throw error;
++  }
++  return events.sort((left, right) => left.sequence - right.sequence);
+ }
+@@ -60,3 +65,2 @@ function renderEvent(record) {
+       <div class="event-desc">${escape(record.status)}</div>
+-      <details><summary>原始详情</summary><pre>${escape(JSON.stringify(record.details, null, 2))}</pre></details>
+     </div>
+@@ -65,3 +69,3 @@ function renderEvent(record) {
+
+-export function buildDashboard({ config, mock, timeline = [], generatedAt, preview = false, liveLink = false }) {
++function buildDashboard({ config, mock, timeline, generatedAt, nonce }) {
+   const metrics = [
+@@ -72,16 +76,2 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+   ];
+-  const gates = [
+-    ["市场状态", "仅接受 openState=true 且 reasonCode=TRADING。"],
+-    ["15 分钟趋势", "闭合 1 分钟 K 线累计涨幅 ≥ " + config.minTrend15mPct + "%。"],
+-    ["方向一致性", "最近 15 次变化至少 " + config.minDirectionalMinutes + " 次上涨。"],
+-    ["可执行成本", `往返报价成本 ≤ ${config.maxRoundTripCostPct}%。计入滑点预留和 Gas 后，信号与目标净收益均需 ≥ ${config.minNetEdgePct}%。`],
+-    ["安全与来源", config.allowUnsupportedAuditForOfficialRwa
+-      ? "仅限官方 BSC RWA 合约。实盘审计不受支持时，须逐笔确认风险。"
+-      : "仅限通过安全审计的官方 BSC RWA 合约。"]
+-  ];
+-  const exits = [
+-    ["stop", "初始止损", "−1R", `R 取决于 ATR 与往返总成本，最低 ${config.minInitialStopPct}%，超过 ${config.maxInitialStopPct}% 则放弃入场。`],
+-    ["take", "最终止盈", "+" + config.finalTakeProfitR + "R", `达到 +${config.profitProtectionR}R 后启动移动止盈保护。`],
+-    ["", "再入冷却", config.reentryCooldownMinutes + " 分钟", "同一标的退出后需重新通过入场检查。"]
+-  ];
+   const safety = mock ? [
+@@ -314,7 +304,7 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+       <nav class="nav-links" aria-label="页面导航">
+-        ${liveLink ? '<a href="/">返回实时看板</a>' : ""}
+-        <a href="#strategy">策略规则</a>
++        <a href="/dashboard?view=execution">返回执行看板</a>
++        <a href="/strategies">策略研究</a>
+         <a href="#mock">模拟复盘</a>
+       </nav>
+-      <span class="mode">${preview ? "示例配置" : "只读快照"}</span>
++      <span class="mode">只读快照</span>
+     </div>
+@@ -324,7 +314,5 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+       <div>
+-        <div class="eyebrow">Agentic Stock Bot · 本地快照</div>
++        <div class="eyebrow">HQ Capital · 模拟记录</div>
+         <h1>策略与模拟复盘</h1>
+-        <p class="lead">${preview
+-          ? "未找到 config.json，当前仅预览 config.example.json 中的策略规则。"
+-          : "策略参数来自生成快照时的配置。模拟使用合成价格，盈亏仅供核对流程，无法证明实盘成交或收益。"}</p>
++        <p class="lead">以下为基础配置和最近一次已保存的模拟。各策略的实际规则见策略研究。模拟使用合成价格，无法证明实盘成交或收益。</p>
+         <div class="status-line">生成于 ${dateTime(generatedAt)}（北京时间）</div>
+@@ -344,4 +332,4 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+         <div class="label">Mock · 模拟复盘</div>
+-        <h2>${preview ? "策略预览" : "暂无模拟记录"}</h2>
+-        <div class="status-line"><a href="#strategy">查看入场与退出规则</a></div>`}
++        <h2>暂无模拟记录</h2>
++        <div class="status-line"><a href="/strategies">查看策略研究</a></div>`}
+       </aside>
+@@ -352,21 +340,5 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+
+-    <section id="strategy">
+-      <div class="section-head">
+-        <div><div class="eyebrow">01 · Strategy system</div><h2>入场与退出规则</h2></div>
+-        <div class="section-copy">候选标的按扣除成本后的信号强度排序。实盘还需逐笔确认，提交前会再次检查报价和风险。</div>
+-      </div>
+-      <div class="panel">
+-        <div class="universe" id="universe">${config.symbols.map((symbol) => `<span class="ticker">${escape(symbol)}</span>`).join("")}</div>
+-        <div class="gates" id="gates">${gates.map(([title, description], index) =>
+-          `<article class="gate"><span class="gate-num">GATE 0${index + 1}</span><h3>${title}</h3><p>${escape(description)}</p></article>`
+-        ).join("")}</div>
+-      </div>
+-      <div class="exit-grid" id="exitGrid">${exits.map(([className, label, value, copy]) =>
+-        `<article class="exit-card ${className}"><span class="label">${label}</span><strong>${escape(value)}</strong><div class="subvalue">${escape(copy)}</div></article>`
+-      ).join("")}</div>
+-    </section>
+-
+     <section id="mock">
+       <div class="section-head">
+-        <div><div class="eyebrow">02 · Mock audit trail</div><h2>模拟复盘</h2></div>
++        <div><div class="eyebrow">Mock audit trail</div><h2>模拟复盘</h2></div>
+         <div class="section-copy">Mock 使用合成价格验证模拟买卖流程，不访问钱包、不签名、不广播。合约地址来自当次币安官方 BSC RWA 列表。</div>
+@@ -397,6 +369,3 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+         </div>` : ""}
+-      </div>` : `<div class="notice">${preview
+-        ? "请先按 README 的 Setup 步骤准备本地配置。"
+-        : "本地尚无已保存的 Mock 结果。可按 README 的 Mock 步骤生成记录，该步骤会联网并尝试发送飞书通知。"}
+-        ${liveLink ? "生成结果后刷新此页。" : "生成结果后重新运行 npm run dashboard:open 更新快照。"}
++      </div>` : `<div class="notice">暂无已保存的模拟结果。此页面只读取历史记录，不会触发模拟或交易。
+       </div>`}
+@@ -406,3 +375,3 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+     <div class="shell footer-row">
+-      <span>本地只读快照 · 时间均为北京时间</span>
++      <span>只读快照 · 时间均为北京时间</span>
+       <a href="#overview">返回概览</a>
+@@ -410,3 +379,3 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+   </footer>
+-  <script>
++  <script nonce="${nonce}">
+     const filters = document.querySelectorAll(".filter");
+@@ -428,26 +397,16 @@ export function buildDashboard({ config, mock, timeline = [], generatedAt, previ
+
+-export async function loadStrategyDashboard(configPath, { liveLink = false } = {}) {
+-  const source = await readFile(resolve(projectRoot, configPath || "config.json"), "utf8")
+-    .catch((error) => !configPath && error.code === "ENOENT" ? null : Promise.reject(error));
+-  const config = JSON.parse(source ?? await readFile(resolve(projectRoot, "config.example.json"), "utf8"));
+-  const mock = source === null ? null : await loadLatestMock();
+-  return buildDashboard({
+-    config,
+-    mock,
+-    timeline: mock ? await loadTimeline(mock.runId, config.traceFile) : [],
+-    preview: source === null,
+-    liveLink,
+-    generatedAt: new Date().toISOString()
+-  });
+-}
+-
+-async function main() {
+-  const html = await loadStrategyDashboard(process.env.BOT_CONFIG);
+-  await mkdir(dirname(outputPath), { recursive: true });
+-  await writeFile(outputPath, html, "utf8");
+-  console.log(outputPath);
+-}
+-
+-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+-  await main();
++export async function loadStrategyDashboard(configPath, { stateDir, nonce }) {
++  const config = JSON.parse(await readFile(configPath, "utf8"));
++  const mock = await loadLatestMock(stateDir);
++  let timeline = [];
++  if (mock) {
++    const key = JSON.stringify([config.traceFile, mock.runId, mock.completedAt]);
++    if (cached?.key !== key) cached = { key, events: loadTimeline(mock.runId, config.traceFile) };
++    try {
++      timeline = await cached.events;
++    } finally {
++      if (!timeline.length && cached?.key === key) cached = null;
++    }
++  }
++  return buildDashboard({ config, mock, timeline, nonce, generatedAt: new Date().toISOString() });
+ }
