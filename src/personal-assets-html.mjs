@@ -230,9 +230,9 @@ export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
     }).join("")}</ul></section>`
     : overview.systemdError ? ""
     : `<section class="op-issues op-issues-clear" aria-label="当前问题"><div class="op-issues-head"><h2>当前问题 · 0</h2><p>此刻没有失败、授权异常或数据滞后；下表仍保留完整调度记录。</p></div></section>`;
+  const metric = (label, value, tone) => `<div class="op-metric ${scheduleReadable ? tone : ""}"><span>${label}</span><strong>${scheduleReadable ? value : "—"}</strong></div>`;
   const groups = [...new Set(overview.tasks.map((row) => row.group))];
   const table = groups.map((group) => `<tbody><tr class="op-group"><th colspan="5">${escapeHtml(group)}</th></tr>${overview.tasks.filter((row) => row.group === group).map((row) => `<tr data-status="${escapeHtml(row.status)}"><td><strong>${escapeHtml(row.label)}</strong><small class="mono">${escapeHtml(row.unit)} · ${escapeHtml(row.cadence)}</small></td><td>${pill(row.status)}</td><td>${runCell(row)}</td><td>${dataCell(row)}</td><td><span class="num">${row.nextRunAt ? beijingTime(row.nextRunAt) : "—"}</span><small>${row.nextRunAt ? ageText(row.nextRunAt, nowMs) : row.status === "finished" ? "一次性任务" : ""}</small></td></tr>`).join("")}</tbody>`).join("");
-  const metric = (label, value, tone) => `<div class="op-metric ${scheduleReadable ? tone : ""}"><span>${label}</span><strong>${scheduleReadable ? value : "—"}</strong></div>`;
   const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
   return `<!doctype html><html lang="zh-CN"${themeAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="60"><meta name="color-scheme" content="light dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><title>运行总览 · HQ Capital</title>
 <style>${SITE_CSS}
