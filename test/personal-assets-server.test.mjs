@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { emptyPortfolio, PLATFORMS } from "../src/personal-assets-core.mjs";
+import { dashboardLoginLocation } from "../src/dashboard-navigation.mjs";
 
 test("personal assets share Dashboard authentication and persist isolated reviewed valuations", async () => {
   const directory = await mkdtemp(join(tmpdir(), "binance-personal-assets-api-"));
@@ -38,7 +39,7 @@ test("personal assets share Dashboard authentication and persist isolated review
     assert.equal(ready, true, stderr);
     const entry = await fetch(`${origin}/assets?view=overview`, { redirect: "manual" });
     assert.equal(entry.status, 303);
-    assert.equal(entry.headers.get("location"), "/login");
+    assert.equal(entry.headers.get("location"), dashboardLoginLocation("/assets?view=overview"));
     for (const path of ["/api/assets/funds/configure", "/api/assets", "/api/assets/rates/refresh", "/api/assets/sync", "/api/assets/sync/futu/callback", "/api/assets/ai", "/api/assets/ai/review", "/api/assets/ai/configure", "/api/assets/statement-passwords", "/assets/app.mjs", "/assets/core.mjs", "/assets/ocr/worker.min.js"]) {
       assert.equal((await fetch(origin + path)).status, 401, path);
     }
@@ -75,7 +76,7 @@ test("personal assets share Dashboard authentication and persist isolated review
     for (const path of ["/dashboard", "/dashboard/"]) {
       const anonymous = await fetch(origin + path, { redirect: "manual" });
       assert.equal(anonymous.status, 303, path);
-      assert.equal(anonymous.headers.get("location"), "/login", path);
+      assert.equal(anonymous.headers.get("location"), dashboardLoginLocation(path), path);
     }
     assert.match(html, /个人资产/);
     assert.match(html, /\/assets\/app\.mjs/);
@@ -105,7 +106,7 @@ test("personal assets share Dashboard authentication and persist isolated review
     assert.equal((await fetch(`${origin}/api/assets/funds/configure`, { method: "POST", headers: { ...headers, Origin: origin, "Content-Type": "application/json" }, body: "{}" })).status, 400);
     const beforeRefresh = await readFile(statePath, "utf8");
     const refreshPage = "/assets?settings=refresh-schedule";
-    assert.equal((await fetch(origin + refreshPage, { redirect: "manual" })).headers.get("location"), "/login");
+    assert.equal((await fetch(origin + refreshPage, { redirect: "manual" })).headers.get("location"), dashboardLoginLocation(refreshPage));
     const refreshResponse = await fetch(origin + refreshPage, { headers });
     assert.equal(refreshResponse.status, 200); assert.equal(refreshResponse.headers.get("cache-control"), "no-store");
     const refreshHtml = await refreshResponse.text(); assert.match(refreshHtml, /type="time"/);
@@ -124,7 +125,7 @@ test("personal assets share Dashboard authentication and persist isolated review
     assert.equal((await stat(join(directory, "personal-assets-refresh.json"))).mode & 0o777, 0o600);
     assert.equal(await readFile(statePath, "utf8"), beforeRefresh);
     const passwordPage = "/assets?settings=statement-passwords";
-    assert.equal((await fetch(origin + passwordPage, { redirect: "manual" })).headers.get("location"), "/login");
+    assert.equal((await fetch(origin + passwordPage, { redirect: "manual" })).headers.get("location"), dashboardLoginLocation(passwordPage));
     const passwordResponse = await fetch(origin + passwordPage, { headers });
     assert.equal(passwordResponse.status, 200);
     assert.equal(passwordResponse.headers.get("cache-control"), "no-store");
