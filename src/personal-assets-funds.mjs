@@ -210,6 +210,11 @@ function target(state, entryId) {
   if (!entry || entry.kind !== "holding" || !["货币基金", "基金", "股票ETF", "股票"].includes(entry.category) || account?.basis !== "holdings" || account.reviewStatus === "pending" || account.platform === "待确认") throw fail("请选择已确认账户中按持仓计入的基金、ETF 或股票记录。", 409);
   return { entry, account, fingerprint: hash({ entry, account }) };
 }
+function pauseDependentEstimates(config, entryId) {
+  for (const estimate of config.stockPnlEstimates || []) {
+    if (estimate.enabled && estimate.positions.some(position => position.entryId === entryId)) estimate.enabled = false;
+  }
+}
 const validCost = value => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1e12;
 function revalued(entry, binding, quote) {
   const amount = Number((Number(binding.quantity) * Number(quote.price ?? quote.nav)).toFixed(8));
@@ -235,6 +240,22 @@ function status(config, state, now) {
   }) };
 }
 export async function readAssetFundStatus({ stateDir, state, now = new Date() }) { return status(await readConfig(filePath(stateDir)), state || await readPersonalAssets({ stateDir }), now); }
+
+export async function disableAssetFund({ stateDir, entryId, revision, now = new Date() }) {
+  return locked(stateDir, async (config, persist) => {
+    const current = await readPersonalAssets({ stateDir });
+    if (current.revision !== revision) throw fail("资产版本已更新，请重新载入后核对。", 409);
+    const binding = config.bindings.find(row => row.entryId === entryId);
+    if (!binding) throw fail("未找到此自动估值绑定。", 404);
+    const estimates = (config.stockPnlEstimates || []).filter(row => row.enabled && row.positions.some(position => position.entryId === entryId));
+    if (binding.enabled || estimates.length) {
+      binding.enabled = false;
+      for (const estimate of estimates) estimate.enabled = false;
+      await persist();
+    }
+    return status(config, current, now);
+  });
+}
 
 export async function configureAssetFund({ stateDir, entryId, isin, symbol, quantity, quantityBasis = "manual", confirmedOn, revision, fetchImpl = fetch, now, clock = now ? advancingClock(now) : () => new Date() }) {
   now ??= clock();
@@ -317,12 +338,12 @@ export async function runAssetFundCycle({ stateDir, fetchImpl = fetch, now, cloc
       result.attempted++; binding.lastAttemptAt = clock().toISOString();
       try {
         let current = await readPersonalAssets({ stateDir });
-        if (target(current, binding.entryId).fingerprint !== binding.fingerprint) { binding.enabled = false; throw fail("持仓已修改，自动重估暂停，请重新确认份额。", 409); }
+        if (target(current, binding.entryId).fingerprint !== binding.fingerprint) { binding.enabled = false; pauseDependentEstimates(config, binding.entryId); throw fail("持仓已修改，自动重估暂停，请重新确认份额。", 409); }
         const quote = await fetchAssetHoldingQuote({ isin: binding.isin, symbol: binding.symbol, fetchImpl, now: clock(), clock });
         if (binding.quote?.date > quote.date) throw fail("报价日期发生倒退，保留上次有效估值。");
         for (let attempt = 0; attempt < 3; attempt++) {
           current = await readPersonalAssets({ stateDir }); const selected = target(current, binding.entryId);
-          if (selected.fingerprint !== binding.fingerprint) { binding.enabled = false; throw fail("持仓已修改，自动重估暂停，请重新确认份额。", 409); }
+          if (selected.fingerprint !== binding.fingerprint) { binding.enabled = false; pauseDependentEstimates(config, binding.entryId); throw fail("持仓已修改，自动重估暂停，请重新确认份额。", 409); }
           const entry = revalued(selected.entry, binding, quote);
           if (JSON.stringify(entry) === JSON.stringify(selected.entry)) break;
           try {
