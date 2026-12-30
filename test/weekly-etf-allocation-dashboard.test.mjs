@@ -33,7 +33,7 @@ class Node {
   replaceChildren() { this.children = []; this.text = ""; }
 }
 function riskView(data) {
-  const script = liveDashboardHtml().match(/<script>([\s\S]*)<\/script>/)[1];
+  const script = liveDashboardHtml().match(/<script>([\s\S]*?)<\/script>/)[1];
   new Script(script);
   const nodes = new Map();
   const get = id => { if (!nodes.has(id)) nodes.set(id, new Node()); return nodes.get(id); };

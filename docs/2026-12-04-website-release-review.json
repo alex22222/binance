@@ -1,0 +1,42 @@
+{
+  "dateBeijing": "2026-12-04",
+  "status": "UI_REVIEWED_LOCALLY_DEPLOYMENT_DEFERRED",
+  "basis": "2026-12-04-website-investor-review.md",
+  "isolation": {
+    "candidate": "clean 6b69eba HEAD plus selected website hunks only",
+    "excludedParallelWork": ["market asset table conversion", "video/macro market watch and collector", "fixed-expense ledger, settings item and tests", "BTC and ETF research", "local artifacts and tool configuration"],
+    "loginEntry": "excluded from website commit; reviewed in a separate commit",
+    "accountingCalculator": "offline source and synthetic tests only; excluded from Dashboard module allowlist and production return display"
+  },
+  "verification": {
+    "formalTests": {"total": 1362, "passed": 1359, "skipped": 2, "failed": 1},
+    "knownFailure": "test/okx-desk.test.mjs:156 Mac vault historical ledger parser; previously reproduced on unchanged HEAD; not part of website changes",
+    "localPreflight": "success=true using synthetic environment values and config.example.json; macOS result, not Linux production verification",
+    "browser": {
+      "source": "isolated candidate; synthetic GET-only preview, no production session",
+      "widths": [360, 390, 430, 1440],
+      "pages": ["market with expanded More menu", "manager letter with long conclusion/risk", "strategies with long rules and missing archive"],
+      "horizontalOverflow": false,
+      "pageErrors": 0,
+      "marketReportLinkBottomAt390": 680.09375,
+      "managerRiskHeadingTopAt390": 719
+    },
+    "logs": "/tmp/binance-website-release.IJ0Cr6/ui-tests.log"
+  },
+  "production": {
+    "deployment": "deferred at user request until SSH is restored",
+    "sshObservation": "initial read-only connection timed out; no authenticated remote command ran",
+    "botRestarted": false,
+    "serverFilesChanged": false,
+    "tradingRiskOrWalletAuthorizationChanged": false,
+    "liveStatus": "not currently verified"
+  },
+  "futureReleaseRequirements": [
+    "Re-read active release manifest and preserve already-deployed parallel UI changes; do not overwrite it with this historical HEAD snapshot",
+    "Back up affected files, use guarded immutable Dashboard release staging and verify current production trading identity before and after",
+    "Do not write UI source into protected trading src, rebind authorization, restart Bot, or enable any timer",
+    "Review login entry and pinned dashboardSourceHash separately without changing liveCodeHash or authorization policy",
+    "Verify served pages, Dashboard health and protected state before claiming deployment success"
+  ],
+  "remainingEvidenceGaps": ["real account and complete statement month not selected", "no real TWR/MWR/benchmark verification", "production strategy archive path and artifacts not verified"]
+}

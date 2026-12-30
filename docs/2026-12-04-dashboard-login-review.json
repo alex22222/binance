@@ -1,0 +1,48 @@
+{
+  "dateBeijing": "2026-12-04",
+  "status": "LOCAL_SECURITY_REVIEW_COMPLETE_DEPLOYMENT_DEFERRED",
+  "websiteCommit": "e464a24",
+  "scope": ["scripts/serve-live-dashboard.mjs login and document-authentication branches only", "src/dashboard-login-html.mjs", "src/dashboard-navigation.mjs readonly return-path policy", "authentication regression tests"],
+  "review": {
+    "documentRequests": "known GET pages redirect to sanitized login next; API/resource requests and application/json keep 401",
+    "returnPolicy": "explicit page, query-value and fragment allowlist; duplicates, external URLs, protocol-relative paths, backslashes, control characters, encoded path bypasses, logout and action targets rejected",
+    "form": "hidden next escaped and revalidated on POST; error and rate-limit responses retain sanitized next; 30-day remember is opt-in",
+    "origin": "rejects supplied non-allowlisted Origin using existing exact-origin policy; absent Origin keeps existing non-browser-client compatibility",
+    "session": "existing credential checks, signed session cookie, HttpOnly/Secure/SameSite=Lax, default 12-hour duration, explicit 30-day duration and signed-out Basic suppression unchanged",
+    "limiter": "existing eight-failure/15-minute limit unchanged; 429 preserves next and correct credentials cannot bypass active block",
+    "protectedModules": "no changes to dashboard-auth.mjs, dashboard-login-limit.mjs, Bot, strategy governance, authorization renewal core, order/risk modules or configuration",
+    "protectedHandlers": {
+      "range": "POST /api/auto-approval handler through end of serve-live-dashboard.mjs",
+      "matchesBaseline": "6b69eba byte for byte",
+      "sha256": "25c2da6521f65af28b74ea70954ea22dbb150e4799adb6d8766f98de9c552968"
+    },
+    "finding": "No release-blocking issue found in the reviewed local delta; this is not a production security certification"
+  },
+  "verification": {
+    "websiteTargeted": {"passed": 41, "failed": 0},
+    "authenticationTargeted": {"passed": 16, "failed": 0},
+    "combinedFormalTests": {"total": 1364, "passed": 1361, "skipped": 2, "failed": 1},
+    "knownFailure": "unchanged Mac vault ledger parser at test/okx-desk.test.mjs:156; clean 6b69eba reproduction: 6 passed / 1 failed",
+    "localPreflight": "success=true, synthetic environment and example configuration, macOS not Linux production",
+    "browser": {
+      "environment": "isolated real Dashboard process with synthetic website credentials and empty synthetic asset state",
+      "loginRoundTrip": "anonymous /assets?view=history -> login?next=... -> login -> original history view; remember unchecked",
+      "navigation": "analysis -> browser Back to history -> Forward to analysis -> reload remains analysis",
+      "assetViews": ["overview", "pnl", "holdings", "analysis", "history"],
+      "widths": [360, 390, 430, 1440],
+      "horizontalOverflow": false,
+      "pageErrors": 0,
+      "viewMatrixOnlyGet": true
+    },
+    "logsDirectory": "/tmp/binance-website-release.IJ0Cr6",
+    "logs": ["ui-targeted.log", "auth-targeted-final.log", "auth-delivery.log", "baseline-okx.log", "auth-preflight.log"]
+  },
+  "releaseBoundary": {
+    "deployed": false,
+    "botRestarted": false,
+    "walletAuthorizationOrRiskChanged": false,
+    "serverFilesChanged": false,
+    "nextGate": "SSH recovery, then fresh production read-only audit and separately reviewed pinned Dashboard entry identity; not a pure UI-file overwrite",
+    "forbidden": "no liveCodeHash or authorization-policy rebind, no Bot restart, no timer change, no order, no wallet login"
+  }
+}
