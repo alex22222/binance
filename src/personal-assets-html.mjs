@@ -196,8 +196,9 @@ function ageText(iso, nowMs) {
 export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
   const nowMs = Date.parse(overview.generatedAt);
   const { renewal, counts } = overview;
-  if (overview.systemdError) {
-    // A failed systemd read also yields missing rows. Keep independently verified issues visible.
+  const scheduleReadable = overview.scheduleReadable ?? !overview.systemdError;
+  if (!scheduleReadable) {
+    // A failed systemd show also yields missing rows. Keep independently verified issues visible.
     const tasks = overview.tasks.map(row => row.status === "missing" ? { ...row, status: "unknown" } : row);
     overview = { ...overview, tasks };
   }
@@ -231,7 +232,7 @@ export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
     : `<section class="op-issues op-issues-clear" aria-label="当前问题"><div class="op-issues-head"><h2>当前问题 · 0</h2><p>此刻没有失败、授权异常或数据滞后；下表仍保留完整调度记录。</p></div></section>`;
   const groups = [...new Set(overview.tasks.map((row) => row.group))];
   const table = groups.map((group) => `<tbody><tr class="op-group"><th colspan="5">${escapeHtml(group)}</th></tr>${overview.tasks.filter((row) => row.group === group).map((row) => `<tr data-status="${escapeHtml(row.status)}"><td><strong>${escapeHtml(row.label)}</strong><small class="mono">${escapeHtml(row.unit)} · ${escapeHtml(row.cadence)}</small></td><td>${pill(row.status)}</td><td>${runCell(row)}</td><td>${dataCell(row)}</td><td><span class="num">${row.nextRunAt ? beijingTime(row.nextRunAt) : "—"}</span><small>${row.nextRunAt ? ageText(row.nextRunAt, nowMs) : row.status === "finished" ? "一次性任务" : ""}</small></td></tr>`).join("")}</tbody>`).join("");
-  const metric = (label, value, tone) => `<div class="op-metric ${overview.systemdError ? "" : tone}"><span>${label}</span><strong>${overview.systemdError ? "—" : value}</strong></div>`;
+  const metric = (label, value, tone) => `<div class="op-metric ${scheduleReadable ? tone : ""}"><span>${label}</span><strong>${scheduleReadable ? value : "—"}</strong></div>`;
   const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
   return `<!doctype html><html lang="zh-CN"${themeAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="60"><meta name="color-scheme" content="light dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml"><title>运行总览 · HQ Capital</title>
 <style>${SITE_CSS}
@@ -249,7 +250,7 @@ export function operationsHtml(overview, { theme = "light", nonce = "" } = {}) {
 @media(max-width:600px){.op-wrap{padding:20px 12px 40px}td small.mono{display:none}td,th{padding:10px}}
 </style></head><body>${siteHeader("/operations", "", { theme })}<main class="op-wrap" aria-label="运行总览">
 <div class="op-head"><div><h1>运行总览</h1><p>系统功能监控与维护 · ${overview.tasks.length} 个定时任务 · 生成于 ${beijingTime(overview.generatedAt)}（北京时间）· 每分钟自动刷新</p></div></div>
-${overview.systemdError ? `<div class="op-notice" role="alert">${escapeHtml(overview.systemdError)}；下表的运行时间与状态不可用。</div>` : ""}
+${overview.systemdError ? `<div class="op-notice" role="alert">${escapeHtml(overview.systemdError)}；${scheduleReadable ? "已知任务仍按已读取的运行状态显示。" : "下表的运行时间与状态不可用。"}</div>` : ""}
 <style>${SAFETY_CSS}</style>${safetyStatusHtml(overview.safety)}
 ${issueList}
 <section class="op-metrics" aria-label="状态汇总">${metric("正常", counts.ok, "ok")}${metric("失败 / 未安装", counts.failed + counts.missing, counts.failed + counts.missing ? "bad" : "")}${metric("数据滞后 / 需关注", counts.stale + counts.attention, counts.stale + counts.attention ? "warn" : "")}${metric("运行中", counts.running, "")}
