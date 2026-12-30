@@ -10,11 +10,14 @@ const renewalPath = "/renewal/public-status.json";
 const unix = (iso) => `@${Date.parse(iso) / 1000}`;
 const textTime = (iso) => { const date = new Date(iso); return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getUTCDay()]} ${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`; };
 
-function fakeSystem({ services = {}, timers = {}, extraTimers = [], fail = false } = {}) {
+function fakeSystem({ services = {}, timers = {}, extraTimers = [], fail = false, failList = false } = {}) {
   const block = (fields) => Object.entries(fields).map(([key, value]) => `${key}=${value}`).join("\n");
   return async (args) => {
     if (fail) throw Error("systemctl unavailable");
-    if (args[0] === "list-timers") return [...OPERATIONS_TASKS.map((task) => task.unit), ...extraTimers].map((unit) => `Mon 2026-10-26 13:00:00 UTC 23h Fri 2026-10-23 21:55:00 UTC 1 day ago ${unit}.timer ${unit}.service`).join("\n");
+    if (args[0] === "list-timers") {
+      if (failList) throw Error("list-timers unavailable");
+      return [...OPERATIONS_TASKS.map((task) => task.unit), ...extraTimers].map((unit) => `Mon 2026-10-26 13:00:00 UTC 23h Fri 2026-10-23 21:55:00 UTC 1 day ago ${unit}.timer ${unit}.service`).join("\n");
+    }
     return args.filter((arg) => /\.(service|timer)$/.test(arg)).map((id) => {
       const unit = id.replace(/\.(service|timer)$/, "");
       if (id.endsWith(".timer")) return block({ Id: id, LoadState: "loaded", ActiveState: "active", LastTriggerUSec: textTime("2026-10-25T12:00:00Z"), NextElapseUSecRealtime: textTime("2026-10-26T13:00:00Z"), ...timers[unit] });
@@ -88,6 +91,28 @@ test("the issues panel distinguishes an unreadable schedule from an uninstalled 
   assert.match(outage, /<tr data-status="unknown">.*?未核实/);
   const known = operationsHtml(await overview({ timers: { "binance-agentic-monthly-research": { LoadState: "not-found" } } }));
   assert.match(known, /<li data-status="missing">.*?未安装/);
+});
+
+test("a timer-list failure still reports statuses that systemctl show could read", async () => {
+  const result = await overview({
+    failList: true,
+    services: { "binance-agentic-trade-review": { Result: "exit-code", ExecMainStatus: "1" } },
+    timers: { "binance-agentic-monthly-research": { LoadState: "not-found" } }
+  });
+  assert.equal(result.systemdError, "无法读取 systemd 定时任务列表");
+  assert.equal(result.scheduleReadable, true);
+  assert.equal(row(result, "binance-agentic-trade-review").status, "failed");
+  assert.equal(row(result, "binance-agentic-monthly-research").status, "missing");
+  assert.equal(result.counts.failed, 1);
+  assert.equal(result.counts.missing, 1);
+  assert.equal(result.counts.unknown, 0);
+  const html = operationsHtml(result);
+  assert.match(html, /无法读取 systemd 定时任务列表/);
+  assert.match(html, /已知任务仍按已读取的运行状态显示/);
+  assert.doesNotMatch(html, /下表的运行时间与状态不可用|当前问题 · 0/);
+  assert.match(html, /<li data-status="failed">.*?交易复盘/);
+  assert.match(html, /<li data-status="missing">.*?未安装/);
+  assert.match(html, /失败 \/ 未安装<\/span><strong>2<\/strong>/);
 });
 
 test("failures, running jobs, stale data, unknown timers and unreadable outputs are each called out", async () => {
