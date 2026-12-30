@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -38,6 +38,7 @@ test("dashboard records one exact approval without writing the bot state", async
   await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`);
   await writeFile(configPath, `${JSON.stringify({
     ...config,
+    mode: "live",
     stateFile: statePath,
     traceFile: join(directory, "trace.jsonl"),
     emergencyStopFile: join(directory, "EMERGENCY_STOP"),
@@ -107,7 +108,7 @@ test("dashboard records one exact approval without writing the bot state", async
       "Explicit acknowledgment of unavailable security audit required"
     );
 
-    const approved = await fetch(`${origin}/api/approval-decision`, {
+    const submit = (decision) => fetch(`${origin}/api/approval-decision`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -115,12 +116,13 @@ test("dashboard records one exact approval without writing the bot state", async
       },
       body: JSON.stringify({
         approvalId: approvalRequest.approvalId,
-        decision: "APPROVE",
-        confirmation: `APPROVE:${approvalRequest.approvalId}`,
+        decision,
+        confirmation: `${decision}:${approvalRequest.approvalId}`,
         dyorAcknowledged: true,
         auditUnavailableAcknowledged: true
       })
     });
+    const approved = await submit("APPROVE");
     assert.equal(approved.status, 200);
     assert.equal((await approved.json()).status, "APPROVED_PENDING_REVALIDATION");
 
@@ -130,6 +132,27 @@ test("dashboard records one exact approval without writing the bot state", async
     assert.equal(decision.decision, "APPROVE");
     assert.equal(decision.dyorAcknowledged, true);
     assert.equal(decision.auditUnavailableAcknowledged, true);
+    const snapshot = async () => (await fetch(`${origin}/api/snapshot`)).json();
+    const recorded = await snapshot();
+    assert.equal(recorded.approvalRequest.canDecide, false);
+    assert.equal(recorded.approvalRequest.displayStatus, "APPROVED_PENDING_REVALIDATION");
+    assert.equal((await submit("REJECT")).status, 409);
+
+    approvalRequest.approvalId = "abcdef0123456789abcdef01";
+    await writeFile(statePath, JSON.stringify(state));
+    await writeFile(join(directory, "EMERGENCY_STOP"), JSON.stringify({ active: true }));
+    assert.equal((await submit("APPROVE")).status, 409);
+    assert.equal((await submit("REJECT")).status, 200);
+    assert.equal((await snapshot()).approvalRequest.displayStatus, "REJECTED");
+    assert.equal((await snapshot()).approvalRequest.canDecide, false);
+
+    const strategy = await fetch(`${origin}/strategy`);
+    assert.equal(strategy.status, 200);
+    assert.match(await strategy.text(), /href="\/"/);
+    await rename(configPath, join(directory, "moved.json"));
+    const missing = await fetch(`${origin}/api/snapshot`);
+    assert.equal(missing.status, 503);
+    assert.equal((await missing.json()).code, "CONFIG_MISSING");
   } finally {
     child.kill("SIGTERM");
     await new Promise((resolvePromise) => child.once("exit", resolvePromise));

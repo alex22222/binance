@@ -77,10 +77,20 @@ After an exit, the same symbol has a 30-minute cooldown and must pass all entry 
 
 ## Setup
 
+For a local preview with Node 24, run `npm run dashboard:live` and open
+`http://127.0.0.1:4173/`. This starts only the dashboard. Without a default
+`config.json`, choose **预览策略规则** to inspect the example settings. To
+connect the dashboard to this checkout, run the following here and choose
+**重新读取配置**. The copy command preserves any existing configuration.
+
 ```bash
-cp config.example.json config.json
+cp -n config.example.json config.json
 npm test
 ```
+
+`npm test` runs the isolated suites in `test/`. The separate
+`watch/test-bridge.mjs` script drives a real browser tab through WebBridge
+and is excluded from this command.
 
 Use either a custom bot webhook:
 
@@ -179,7 +189,7 @@ Generate and open the local strategy and Mock dashboard:
 npm run dashboard:open
 ```
 
-The self-contained HTML is written to `artifacts/strategy-mock-dashboard.html`. Run the command again after a new Mock to refresh the strategy snapshot and timeline.
+The self-contained HTML is written to `artifacts/strategy-mock-dashboard.html`. Run the command again after a new Mock to refresh the strategy snapshot and timeline. The local dashboard also provides **策略与复盘** at `/strategy`. Reload that page for the latest saved simulation. Its notification status is shown separately, including when sending failed. Opening either view does not run a Mock or send a message.
 
 Start the local live position and safety-control dashboard:
 
@@ -187,9 +197,18 @@ Start the local live position and safety-control dashboard:
 npm run dashboard:live
 ```
 
-Open `http://127.0.0.1:4173`. It refreshes every three seconds and shows the bot heartbeat, current position, executable-quote PnL, pending order, risk budget, latest 15-minute signals, and recent action trace. A live candidate appears as a five-minute, one-time approval request containing the exact side, symbol, full contract addresses, amount, quote, costs, risk parameters, and audit status. The server binds only to `127.0.0.1`.
+Open `http://127.0.0.1:4173`. The server binds only to `127.0.0.1`. Once configured, the dashboard refreshes every three seconds. The mode badge comes from configuration. Check the Beijing heartbeat and quote times before interpreting the last reported position, PnL, risk budget, and signals. Expand a recent action for its raw details. **订单跟踪** also shows pending sells while the last position is still present. For an ambiguous submission or manual review, reconcile the order or intent ID before taking further action.
+
+A live candidate appears as a one-time approval request (five minutes by default). Review the side, symbol, contracts, payment, estimated proceeds, risk parameters and audit status. Approval is unavailable while the heartbeat or bot state is unhealthy, another order is pending, or the position conflicts with the request. You can still reject a current, undecided request. **已批准，待复核** confirms a recorded decision. Check order history separately for execution and settlement.
 
 Approving or rejecting from the dashboard writes a new immutable decision under `state/approval-decisions/`; it never edits `state/bot-state.json`. The bot consumes that exact decision on its next cycle. Before an approved swap is submitted it rechecks the wallet, emergency stop, position state, trend/exit trigger, executable quote, quote drift, cost coverage, and token audit. An expired, mismatched, reused, or materially changed approval fails closed without broadcasting.
+
+The optional `watch/watcher.mjs` process can automatically click matching
+approvals on the local dashboard, including the audit checkbox. Its existing
+triggers include `BUY SUBMITTED SHADOW` and `SELL SUBMITTED SHADOW`. Those
+signals do not carry a dashboard approval ID. The watcher suppresses repeated
+clicks per approval ID in the same tab session and verifies the recorded
+approval against that ID. An uncertain result needs manual review.
 
 ## Private health daily report
 
@@ -233,7 +252,10 @@ After reviewing the reason and wallet/order state, restart the Shadow service ma
 launchctl kickstart gui/$(id -u)/com.henry.binance-agentic-stock-bot
 ```
 
-Install the included crash-recovery LaunchAgent:
+Before installing the crash-recovery LaunchAgent, check the script, working
+directory and log paths in the example plist. They point to
+`/Users/henry/projects/binance`. Use the paths for the checkout you intend to
+run. The Keychain launcher resolves its project from its own script path.
 
 ```bash
 install -m 600 com.henry.binance-agentic-stock-bot.plist.example \

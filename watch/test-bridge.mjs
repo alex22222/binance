@@ -1,7 +1,7 @@
 // 端到端页面交互测试：在真实仪表盘页面注入一个仿真“待确认订单”卡
 // （含审计复选框 + 勾选前禁用按钮的真实逻辑），验证 watcher 的
-// 勾选→点击→验证 全链路。仿真卡不参与后端，仪表盘下次轮询渲染会自动清除。
-import { buildAttemptJs, VERIFY_JS, parseSignal } from "./watcher.mjs";
+// 勾选→点击→验证 全链路。仿真卡不参与后端，测试结束后移除。
+import { buildAttemptJs, buildVerifyJs, parseSignal } from "./watcher.mjs";
 
 const WEBBRIDGE = "http://127.0.0.1:10086/command";
 const SESSION = "feishu-order-watch";
@@ -19,6 +19,8 @@ async function wb(action, args = {}) {
 const evaluate = async code => (await wb("evaluate", { code })).value;
 
 const ADDRESS = "0x992879cd8ce0c312d98648875b5a8d6d042cbf34";
+const mockId = "mock-" + Date.now();
+const VERIFY_JS = buildVerifyJs(mockId);
 
 // 仿真卡：完全复刻 live-dashboard-html.mjs 的真实交互逻辑
 // （change 监听解锁按钮；click 后写“已提交，等待复核”并禁用按钮）
@@ -27,6 +29,7 @@ const INJECT_JS = `(() => {
   const panel = document.createElement("div");
   panel.className = "approval";
   panel.id = "watch-test-card";
+  panel.dataset.approvalId = "${mockId}";
   panel.innerHTML =
     '<div class="approval-head"><div><div class="approval-title green">BUY · CRCL</div>' +
     '<div class="contract">${ADDRESS}</div></div>' +
@@ -42,6 +45,7 @@ const INJECT_JS = `(() => {
   check.addEventListener("change", update);
   btn.addEventListener("click", () => {
     btn.disabled = true;
+    panel.dataset.status = "APPROVED_PENDING_REVALIDATION";
     panel.querySelector(".approval-result").textContent = "已提交，等待复核";
   });
   document.getElementById("approval").replaceChildren(panel);
@@ -92,6 +96,7 @@ await evaluate(`(() => {
   document.querySelector("#watch-test-card")?.remove();
   const panel = document.createElement("div");
   panel.className = "approval"; panel.id = "watch-test-card";
+  panel.dataset.approvalId = "${mockId}-sell";
   panel.innerHTML = '<div class="approval-head"><div><div class="approval-title gold">SELL · CRCL</div>' +
     '<div class="contract">${ADDRESS}</div></div><span class="badge gold">待确认</span></div>' +
     '<div class="approval-actions"><button type="button" class="approval-button approve">确认卖出</button></div>' +
@@ -119,6 +124,7 @@ await evaluate(`(() => {
   document.querySelector("#watch-test-card")?.remove();
   const panel = document.createElement("div");
   panel.className = "approval"; panel.id = "watch-test-card";
+  panel.dataset.approvalId = "${mockId}-expired";
   panel.innerHTML = '<div class="approval-head"><div><div class="approval-title green">BUY · CRCL</div>' +
     '<div class="contract">${ADDRESS}</div></div><span class="badge red">已过期</span></div>' +
     '<div class="approval-actions"><button type="button" class="approval-button approve" disabled>确认买入</button></div>' +
@@ -135,7 +141,7 @@ await evaluate(`(() => {
   panel.querySelector(".approval-result").textContent = "决策未记录：approval expired";
   return true;
 })()`);
-const r8 = await evaluate(VERIFY_JS);
+const r8 = await evaluate(buildVerifyJs(mockId + "-expired"));
 check("后端拒绝识别 submit-error", r8.status === "submit-error", JSON.stringify(r8));
 
 await evaluate(`(() => { document.querySelector("#watch-test-card")?.remove(); return true; })()`);

@@ -14,6 +14,6 @@ export FEISHU_APP_ID="$(security find-generic-password -a henry -s binance-stock
 export FEISHU_APP_SECRET="$(security find-generic-password -a henry -s binance-stock-bot-feishu-app-secret -w)"
 export FEISHU_RECEIVE_ID="$(security find-generic-password -a henry -s binance-stock-bot-feishu-receive-id -w)"
 
-cd /Users/henry/projects/binance
+cd "${0:A:h:h}"
 /usr/local/bin/node scripts/patch-baw-session-persistence.mjs --check
 exec /usr/local/bin/npm start -- "$@"

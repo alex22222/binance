@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
+import { approvalDecisionStatus, loadApprovalDecision } from "./approvals.mjs";
 import { readEmergencyStop } from "./reliability.mjs";
 
 function finiteNumber(value, fallback = 0) {
+  if (value == null || value === "") return fallback;
   const number = Number(value);
   return Number.isFinite(number) ? number : fallback;
 }
@@ -9,7 +11,7 @@ function finiteNumber(value, fallback = 0) {
 function latestSignals(traceRecords) {
   const signals = {};
   for (const record of traceRecords) {
-    if (!["candidate_rejected", "candidate_evaluated", "candidate_selected"].includes(record.event)) continue;
+    if (!["candidate_rejected", "candidate_evaluated", "candidate_selected", "candidate_evaluation"].includes(record.event)) continue;
     const symbol = record.details?.symbol;
     if (!symbol) continue;
     signals[symbol] = {
@@ -32,61 +34,67 @@ function latestSignals(traceRecords) {
   return signals;
 }
 
-export function buildDashboardSnapshot({ config, state, traceRecords, nowMs = Date.now() }) {
+export function buildDashboardSnapshot({ config, state, traceRecords, decision, nowMs = Date.now() }) {
   const updatedAtMs = Date.parse(state.updatedAt || "");
   const staleAfterMs = Math.max(15_000, finiteNumber(config.pollSeconds, 60) * 3_000);
-  const heartbeatAgeMs = Number.isFinite(updatedAtMs) ? Math.max(0, nowMs - updatedAtMs) : null;
-  const realizedPnlUsdt = finiteNumber(state.realizedPnlUsdt);
+  const heartbeatAgeMs = Number.isFinite(updatedAtMs) ? nowMs - updatedAtMs : null;
+  const lastStop = traceRecords.findLast((record) =>
+    (record.event === "shutdown" && record.status === "succeeded") ||
+    (record.event === "emergency_stop" && record.status === "cleared")
+  );
+  let status = "RUNNING";
+  if (state.emergencyStop?.active) status = "HALTED";
+  else if (lastStop && Date.parse(lastStop.timestamp) >= (updatedAtMs || 0)) status = "STOPPED";
+  else if (state.walletSession?.status === "EXPIRED") status = "AUTH_REQUIRED";
+  else if (heartbeatAgeMs == null) status = "WAITING";
+  else if (heartbeatAgeMs < 0 || heartbeatAgeMs > staleAfterMs) status = "STALE";
+  else if (state.lastError) status = "DEGRADED";
+
+  const realizedPnlUsdt = finiteNumber(state.realizedPnlUsdt, null);
+  const dailyLossLimitUsdt = finiteNumber(config.dailyLossLimitUsdt, null);
+  const costBasisUsdt = finiteNumber(state.position?.costBasisUsdt, null);
+  const lastQuoteProceedsUsdt = finiteNumber(state.position?.lastQuoteProceedsUsdt, null);
+  const priced = lastQuoteProceedsUsdt != null && costBasisUsdt > 0;
   const position = state.position
     ? {
         ...state.position,
-        quantity: finiteNumber(state.position.quantity),
-        costBasisUsdt: finiteNumber(state.position.costBasisUsdt),
+        quantity: finiteNumber(state.position.quantity, null),
+        costBasisUsdt,
         initialRiskPct: finiteNumber(state.position.initialRiskPct, null),
         profitFloorPct: finiteNumber(state.position.profitFloorPct, null),
         entryAtr15Pct: finiteNumber(state.position.entryAtr15Pct, null),
         currentAtr15Pct: finiteNumber(state.position.currentAtr15Pct, null),
-        peakReturnPct: finiteNumber(state.position.peakReturnPct, 0),
+        peakReturnPct: finiteNumber(state.position.peakReturnPct, null),
         trailingStopPct: finiteNumber(state.position.trailingStopPct, null),
-        lastQuoteProceedsUsdt: finiteNumber(state.position.lastQuoteProceedsUsdt, null),
-        unrealizedPnlUsdt: state.position.lastQuoteProceedsUsdt == null
-          ? null
-          : finiteNumber(state.position.lastQuoteProceedsUsdt) - finiteNumber(state.position.costBasisUsdt),
-        returnPct: state.position.lastQuoteProceedsUsdt == null || !(finiteNumber(state.position.costBasisUsdt) > 0)
-          ? null
-          : ((finiteNumber(state.position.lastQuoteProceedsUsdt) / finiteNumber(state.position.costBasisUsdt)) - 1) * 100
+        lastQuoteProceedsUsdt,
+        unrealizedPnlUsdt: priced ? lastQuoteProceedsUsdt - costBasisUsdt : null,
+        returnPct: priced ? (lastQuoteProceedsUsdt / costBasisUsdt - 1) * 100 : null
       }
     : null;
-  const approvalRequest = state.approvalRequest
-    ? {
-        ...state.approvalRequest,
-        canDecide: (
-          state.approvalRequest.status === "PENDING_CONFIRMATION" &&
-          Number.isFinite(Date.parse(state.approvalRequest.expiresAt || "")) &&
-          nowMs <= Date.parse(state.approvalRequest.expiresAt)
-        ),
-        displayStatus: nowMs > Date.parse(state.approvalRequest.expiresAt || "")
-          ? "EXPIRED"
-          : state.approvalRequest.status
-      }
-    : null;
+  let approvalRequest = null;
+  const request = state.approvalRequest;
+  if (request) {
+    const outcome = approvalDecisionStatus(request, decision, nowMs).status;
+    const canDecide = request.status === "PENDING_CONFIRMATION" && outcome === "WAITING";
+    const matchesPosition = request.side === "BUY" ? !position :
+      request.side === "SELL" && position?.shadow === false && position.symbol === request.symbol &&
+      position.address?.toLowerCase() === request.address?.toLowerCase();
+    approvalRequest = {
+      ...request,
+      canDecide,
+      canApprove: canDecide && config.mode === "live" && status === "RUNNING" && !state.pendingOrder &&
+        Boolean(request.symbol && request.address && matchesPosition),
+      displayStatus: outcome === "WAITING" ? request.status :
+        outcome === "APPROVED" ? "APPROVED_PENDING_REVALIDATION" : outcome
+    };
+  }
 
   return {
     generatedAt: new Date(nowMs).toISOString(),
     mode: config.mode,
     executionPolicy: "PER_TRADE_CONFIRMATION_REQUIRED",
     health: {
-      status: state.emergencyStop?.active
-        ? "HALTED"
-        : state.walletSession?.status === "EXPIRED"
-          ? "AUTH_REQUIRED"
-        : heartbeatAgeMs == null
-          ? "WAITING"
-          : heartbeatAgeMs > staleAfterMs
-            ? "STALE"
-            : state.lastError
-              ? "DEGRADED"
-              : "RUNNING",
+      status,
       updatedAt: state.updatedAt || null,
       heartbeatAgeMs,
       lastError: state.lastError || null,
@@ -95,9 +103,11 @@ export function buildDashboardSnapshot({ config, state, traceRecords, nowMs = Da
     },
     risk: {
       maxTradeUsdt: finiteNumber(config.maxTradeUsdt),
-      dailyLossLimitUsdt: finiteNumber(config.dailyLossLimitUsdt),
+      date: state.date || null,
+      dailyLossLimitUsdt,
       realizedPnlUsdt,
-      dailyLossRemainingUsdt: Math.max(0, finiteNumber(config.dailyLossLimitUsdt) + realizedPnlUsdt),
+      dailyLossRemainingUsdt: realizedPnlUsdt == null || dailyLossLimitUsdt == null
+        ? null : Math.max(0, dailyLossLimitUsdt + realizedPnlUsdt),
       maxOpenPositions: config.maxOpenPositions,
       disasterStopLossPct: finiteNumber(config.disasterStopLossPct),
       minInitialStopPct: finiteNumber(config.minInitialStopPct),
@@ -107,6 +117,7 @@ export function buildDashboardSnapshot({ config, state, traceRecords, nowMs = Da
     },
     strategy: {
       symbols: config.symbols,
+      pollSeconds: config.pollSeconds,
       entryIntervalMinutes: config.entryIntervalMinutes,
       minTrend15mPct: config.minTrend15mPct,
       minDirectionalMinutes: config.minDirectionalMinutes,
@@ -124,15 +135,15 @@ export function buildDashboardSnapshot({ config, state, traceRecords, nowMs = Da
     },
     position,
     approvalRequest,
+    lastApprovalDecision: state.lastApprovalDecision || null,
     pendingOrder: state.pendingOrder || null,
     signals: latestSignals(traceRecords),
     recentActions: traceRecords.slice(-80).reverse()
   };
 }
 
-export async function loadDashboardSnapshot({ configPath, statePath, tracePath, emergencyStopPath, nowMs = Date.now() }) {
-  const [configText, stateText, traceText, emergencyStop] = await Promise.all([
-    readFile(configPath, "utf8"),
+export async function loadDashboardSnapshot({ config, statePath, tracePath, emergencyStopPath, approvalDecisionDirectory, nowMs }) {
+  const [stateText, traceText, emergencyStop] = await Promise.all([
     readFile(statePath, "utf8").catch((error) => error.code === "ENOENT" ? "{}" : Promise.reject(error)),
     readFile(tracePath, "utf8").catch((error) => error.code === "ENOENT" ? "" : Promise.reject(error)),
     emergencyStopPath ? readEmergencyStop(emergencyStopPath) : null
@@ -141,12 +152,14 @@ export async function loadDashboardSnapshot({ configPath, statePath, tracePath, 
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+  const state = JSON.parse(stateText);
+  const decision = state.approvalRequest
+    ? await loadApprovalDecision(approvalDecisionDirectory, state.approvalRequest.approvalId)
+    : null;
   return buildDashboardSnapshot({
-    config: JSON.parse(configText),
-    state: {
-      ...JSON.parse(stateText),
-      emergencyStop
-    },
+    config,
+    state: { ...state, emergencyStop },
+    decision,
     traceRecords,
     nowMs
   });

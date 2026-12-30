@@ -253,3 +253,76 @@ test("shows a durable emergency stop as halted even when the last heartbeat is r
   assert.equal(snapshot.health.status, "HALTED");
   assert.equal(snapshot.health.emergencyStop.reason, "operator");
 });
+
+test("missing state and unknown position values never become zero balances or an active stop", () => {
+  const empty = buildDashboardSnapshot({ config, state: {}, traceRecords: [] });
+  assert.equal(empty.health.status, "WAITING");
+  assert.equal(empty.risk.realizedPnlUsdt, null);
+  assert.equal(empty.risk.dailyLossRemainingUsdt, null);
+  const { position, risk } = buildDashboardSnapshot({
+    config, traceRecords: [],
+    state: {
+      date: "2026-07-24",
+      realizedPnlUsdt: 0,
+      position: { trailingStopPct: null, lastQuoteProceedsUsdt: 52, costBasisUsdt: null }
+    }
+  });
+  assert.equal(position.trailingStopPct, null);
+  assert.equal(position.unrealizedPnlUsdt, null);
+  assert.equal(position.returnPct, null);
+  assert.equal(risk.date, "2026-07-24");
+  assert.equal(risk.dailyLossRemainingUsdt, 10);
+});
+
+test("a failed evaluation replaces a previously positive signal for the same symbol", () => {
+  const { signals } = buildDashboardSnapshot({
+    config, state: {},
+    traceRecords: [
+      { event: "candidate_selected", status: "succeeded", details: { symbol: "NVDA", costCoverageAllowed: true } },
+      { event: "candidate_evaluation", status: "failed", details: { symbol: "NVDA", error: "timeout" } }
+    ]
+  });
+  assert.equal(signals.NVDA.status, "failed");
+  assert.equal(signals.NVDA.costCoverageAllowed, null);
+});
+
+test("a shutdown or cleared marker needs a newer heartbeat before a fresh approval can be accepted", () => {
+  const nowMs = Date.parse("2026-07-24T13:00:00Z");
+  const state = {
+    updatedAt: "2026-07-24T12:59:30Z",
+    approvalRequest: { side: "BUY", symbol: "NVDA", address: "0xabc", status: "PENDING_CONFIRMATION", expiresAt: "2026-07-24T13:01:00Z" }
+  };
+  for (const [event, status] of [["shutdown", "succeeded"], ["emergency_stop", "cleared"]]) {
+    const input = {
+      config: { ...config, mode: "live" }, state, nowMs,
+      traceRecords: [{ event, status, timestamp: "2026-07-24T12:59:40Z" }]
+    };
+    const stopped = buildDashboardSnapshot(input);
+    assert.equal(stopped.health.status, "STOPPED");
+    assert.equal(stopped.approvalRequest.canApprove, false);
+    const back = buildDashboardSnapshot({ ...input, state: { ...state, updatedAt: "2026-07-24T12:59:59Z" } });
+    assert.equal(back.health.status, "RUNNING");
+    assert.equal(back.approvalRequest.canApprove, true);
+  }
+});
+
+test("an unsafe or mismatched context allows rejection but never approval", () => {
+  const approvalRequest = { side: "BUY", symbol: "NVDA", address: "0xabc", status: "PENDING_CONFIRMATION", expiresAt: "2026-07-24T13:01:00Z" };
+  for (const [mode, extra] of [
+    ["shadow", {}],
+    ["live", { emergencyStop: { active: true } }],
+    ["live", { updatedAt: "2026-07-24T12:01:00Z" }],
+    ["live", { updatedAt: "2026-07-24T14:00:00Z" }],
+    ["live", { pendingOrder: { status: "REVIEW_REQUIRED" } }],
+    ["live", { approvalRequest: { ...approvalRequest, side: "SELL", address: null }, position: { shadow: false, symbol: "NVDA" } }],
+    ["live", { approvalRequest: { ...approvalRequest, side: "SELL" }, position: { shadow: true, symbol: "NVDA", address: "0xabc" } }]
+  ]) {
+    const snapshot = buildDashboardSnapshot({
+      config: { ...config, mode },
+      state: { updatedAt: "2026-07-24T12:59:30Z", approvalRequest, ...extra },
+      traceRecords: [], nowMs: Date.parse("2026-07-24T13:00:00Z")
+    });
+    assert.equal(snapshot.approvalRequest.canDecide, true);
+    assert.equal(snapshot.approvalRequest.canApprove, false);
+  }
+});

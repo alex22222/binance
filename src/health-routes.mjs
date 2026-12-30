@@ -3,6 +3,7 @@ import {
   dashboardCredentialsAuthorized, dashboardSessionAuthorized, dashboardSessionCookie
 } from "./health-auth.mjs";
 import { handlePersonalHealthRequest, healthIngestAuthorized } from "./personal-health.mjs";
+import { personalHealthHtml } from "./personal-health-html.mjs";
 
 const page = "/health/daily";
 const api = "/api/health/daily";
@@ -30,20 +31,28 @@ function unauthorized(response, challenge = false) {
   });
 }
 
-function loginForm(response, status, next) {
+function loginPage(response, status, next, localDashboard) {
   const error = status === 429 ? "登录失败次数过多，请 15 分钟后再试。" : "用户名或密码错误。";
+  const title = status === 503 ? "健康日报登录尚未配置" : "登录健康日报";
+  const help = localDashboard
+    ? "请在看板服务的环境变量中设置 <code>DASHBOARD_USERNAME</code> 和 <code>DASHBOARD_PASSWORD</code>，重新启动看板服务后再试。"
+    : "请联系管理员配置登录后再试。";
   return send(response, status, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
-<title>登录 · 健康日报</title><style>
+<title>${title}</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font:16px/1.5 system-ui,sans-serif}
 main{width:min(100%,360px)}h1{font-size:26px}label{display:block;margin:16px 0 4px}input:not([type=checkbox]),button{font:inherit;width:100%;padding:10px;border:1px solid GrayText;border-radius:8px}
 button{margin-top:20px;background:#4054ce;color:white;border:0;cursor:pointer}
-</style></head><body><main><h1>登录健康日报</h1>${status === 200 ? "" : `<p role="alert">${error}</p>`}
+a{display:inline-block;margin-top:12px;padding:10px 0}code{overflow-wrap:anywhere}
+</style></head><body><main><h1>${title}</h1>
+${status === 401 || status === 429 ? `<p role="alert">${error}</p>` : ""}
+${status === 503 ? `<p>${help}</p>` : `
 <form method="post" action="/login"><input type="hidden" name="next" value="${next}">
 <label>用户名<input name="username" autocomplete="username" required></label>
 <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
 <label><input name="remember" type="checkbox" value="1">在这台设备上保持登录 30 天</label>
-<button type="submit">登录</button></form></main></body></html>`, {
+<button type="submit">登录</button></form>`}
+${localDashboard ? '<a href="/">返回实时看板</a>' : ""}</main></body></html>`, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     ...(status === 429 ? { "Retry-After": "900" } : {})
@@ -95,7 +104,13 @@ export function createHealthRouter({ host, port, stateDir, repositoryRoot }) {
 
     const url = new URL(request.url, "http://localhost");
     if (write) return handlePersonalHealthRequest({ request, response, url, stateDir, repositoryRoot });
-    if (!config.enabled) return send(response, 503, "健康日报登录尚未配置。");
+    // A health-only reverse proxy need not serve the local control dashboard.
+    const localDashboard = [`${host}:${port}`, `localhost:${port}`].includes(headers.host) &&
+      !headers.forwarded && !headers["x-forwarded-host"] && !headers["x-forwarded-proto"] && !headers["x-forwarded-for"];
+    if (!config.enabled) {
+      if (method === "GET" && [page, "/login"].includes(path)) return loginPage(response, 503, page, localDashboard);
+      return send(response, 503, "健康日报登录尚未配置。");
+    }
 
     const cookies = (headers.cookie || "").split(";").map((part) => part.trim());
     if (method === "POST" && (path === "/login" || path === "/logout")) {
@@ -114,7 +129,7 @@ export function createHealthRouter({ host, port, stateDir, repositoryRoot }) {
       let next = loginTarget(url.searchParams.get("next"));
       if (method === "GET") {
         if (!cookies.includes(signedOut) && dashboardSessionAuthorized(request, config)) return send(response, 303, "", { Location: next });
-        return loginForm(response, 200, next);
+        return loginPage(response, 200, next, localDashboard);
       }
       if (method !== "POST") return send(response, 405, "", { Allow: "GET, POST" });
       if (headers["content-type"]?.split(";")[0].trim().toLowerCase() !== formType) return send(response, 415, "Form submission required");
@@ -122,7 +137,7 @@ export function createHealthRouter({ host, port, stateDir, repositoryRoot }) {
       if (!body) return send(response, 413, "Request body too large");
       next = loginTarget(body.get("next"));
       const status = passwordStatus(() => dashboardCredentialsAuthorized(body.get("username"), body.get("password"), config));
-      if (status !== 200) return loginForm(response, status, next);
+      if (status !== 200) return loginPage(response, status, next, localDashboard);
       return send(response, 303, "", {
         Location: next, "Set-Cookie": dashboardSessionCookie(config, Date.now(), { remember: body.get("remember") === "1" })
       });
@@ -142,6 +157,9 @@ export function createHealthRouter({ host, port, stateDir, repositoryRoot }) {
       return unauthorized(response, !browserFetch && !loggedOut);
     }
     const theme = cookies.includes("hq-theme=dark") ? "dark" : cookies.includes("hq-theme=light") ? "light" : undefined;
-    return handlePersonalHealthRequest({ request, response, url, stateDir, theme, repositoryRoot });
+    return handlePersonalHealthRequest({
+      request, response, url, stateDir, theme, repositoryRoot,
+      render: (options) => personalHealthHtml({ ...options, localDashboard })
+    });
   };
 }

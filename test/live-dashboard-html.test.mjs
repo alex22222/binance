@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Script } from "node:vm";
 import { liveDashboardHtml } from "../src/live-dashboard-html.mjs";
 
 test("live dashboard makes unavailable-audit acknowledgement explicit in the approval card", () => {
@@ -24,4 +25,18 @@ test("live dashboard makes unavailable-audit acknowledgement explicit in the app
   assert.match(html, /id="workflow"/);
   assert.match(html, /function renderStrategyRisk\(data\)/);
   assert.match(html, /function renderWorkflow\(data\)/);
+});
+
+test("local monitoring offers navigation and a safe first paint before any snapshot", () => {
+  const html = liveDashboardHtml();
+  const [markup, script] = html.split("<script>");
+  assert.match(markup, /href="\/strategy"/);
+  assert.match(markup, /href="\/health\/daily"/);
+  assert.match(markup, /id="heartbeat"/);
+  assert.match(markup, /id="stopButton"[^>]*hidden/);
+  assert.match(markup, /id="resumeButton"[^>]*hidden/);
+  assert.match(markup, /href="\/strategy#strategy">预览策略规则/);
+  assert.match(markup, /cp -n config.example.json config.json/);
+  assert.match(markup, /role="status"/);
+  assert.doesNotThrow(() => new Script(script.split("</script>")[0]));
 });

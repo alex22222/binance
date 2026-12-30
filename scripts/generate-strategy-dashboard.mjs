@@ -7,40 +7,96 @@ const outputPath = resolve(projectRoot, "artifacts", "strategy-mock-dashboard.ht
 
 async function loadLatestMock() {
   const mockDirectory = resolve(projectRoot, "state", "mock-trades");
-  const files = (await readdir(mockDirectory)).filter((file) => file.endsWith(".json"));
-  const records = await Promise.all(files.map(async (file) => (
+  const files = await readdir(mockDirectory).catch((error) => error.code === "ENOENT" ? [] : Promise.reject(error));
+  const records = await Promise.all(files.filter((file) => file.endsWith(".json")).map(async (file) => (
     JSON.parse(await readFile(resolve(mockDirectory, file), "utf8"))
   )));
-  const successful = records
-    .filter((record) => record.mode === "mock" && record.notificationSent === true)
-    .sort((left, right) => Date.parse(right.completedAt) - Date.parse(left.completedAt));
-  if (!successful.length) throw new Error("No successful mock result found");
-  return successful[0];
+  return records
+    .filter((record) => record.mode === "mock" && record.runId && Number.isFinite(Date.parse(record.completedAt)))
+    .sort((left, right) => Date.parse(right.completedAt) - Date.parse(left.completedAt))[0];
 }
 
-async function loadTimeline(runId) {
-  const content = await readFile(resolve(projectRoot, "state", "action-trace.jsonl"), "utf8");
+async function loadTimeline(runId, traceFile) {
+  const content = await readFile(resolve(projectRoot, traceFile), "utf8")
+    .catch((error) => error.code === "ENOENT" ? "" : Promise.reject(error));
   return content
-    .trim()
     .split("\n")
+    .filter(Boolean)
     .map((line) => JSON.parse(line))
     .filter((record) => record.runId === runId)
     .sort((left, right) => left.sequence - right.sequence);
 }
 
-function safeJson(value) {
-  return JSON.stringify(value).replaceAll("<", "\\u003c");
+const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+}[character]));
+
+const dateTime = (value) => new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+const time = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const money = (value) => Number.isFinite(value) ? value.toFixed(2) : "—";
+const signed = (value) => (value > 0 ? "+" : "") + money(value);
+const tradeEvents = new Set(["buy_submission", "position_change", "exit_decision", "sell_submission"]);
+const eventMap = {
+  startup: "启动模拟",
+  mock_trade: "模拟往返",
+  external_api_call: "读取官方合约数据",
+  buy_submission: "模拟买入",
+  position_change: "模拟持仓变化",
+  exit_decision: "退出条件触发",
+  sell_submission: "模拟卖出",
+  feishu_notification: "飞书通知",
+  mock_result_saved: "保存模拟结果"
+};
+
+function renderEvent(record) {
+  const trade = tradeEvents.has(record.event);
+  const category = trade ? "trade" : (record.status === "succeeded" ? "success" : "system");
+  const title = eventMap[record.event] || record.event;
+  return `<article class="event ${category}" data-category="${trade ? "trade" : "system"}">
+    <div class="event-time">${time.format(new Date(record.timestamp))}</div>
+    <div class="rail"><span class="rail-dot"></span></div>
+    <div class="event-main">
+      <div class="event-title">${escape(String(record.sequence).padStart(2, "0"))} · ${escape(title)}</div>
+      <div class="event-desc">${escape(record.status)}</div>
+      <details><summary>原始详情</summary><pre>${escape(JSON.stringify(record.details, null, 2))}</pre></details>
+    </div>
+  </article>`;
 }
 
-export function buildDashboard({ config, mock, timeline, generatedAt }) {
-  const payload = safeJson({ config, mock, timeline, generatedAt });
+export function buildDashboard({ config, mock, timeline = [], generatedAt, preview = false, liveLink = false }) {
+  const metrics = [
+    ["单笔上限", money(config.maxTradeUsdt) + " USDT"],
+    ["日亏损停止", "−" + money(config.dailyLossLimitUsdt) + " USDT"],
+    ["最大持仓", config.maxOpenPositions + " 个"],
+    ["入场周期", config.entryIntervalMinutes + " 分钟"]
+  ];
+  const gates = [
+    ["市场状态", "仅接受 openState=true 且 reasonCode=TRADING。"],
+    ["15 分钟趋势", "闭合 1 分钟 K 线累计涨幅 ≥ " + config.minTrend15mPct + "%。"],
+    ["方向一致性", "最近 15 次变化至少 " + config.minDirectionalMinutes + " 次上涨。"],
+    ["可执行成本", `往返报价成本 ≤ ${config.maxRoundTripCostPct}%。计入滑点预留和 Gas 后，信号与目标净收益均需 ≥ ${config.minNetEdgePct}%。`],
+    ["安全与来源", config.allowUnsupportedAuditForOfficialRwa
+      ? "仅限官方 BSC RWA 合约。实盘审计不受支持时，须逐笔确认风险。"
+      : "仅限通过安全审计的官方 BSC RWA 合约。"]
+  ];
+  const exits = [
+    ["stop", "初始止损", "−1R", `R 取决于 ATR 与往返总成本，最低 ${config.minInitialStopPct}%，超过 ${config.maxInitialStopPct}% 则放弃入场。`],
+    ["take", "最终止盈", "+" + config.finalTakeProfitR + "R", `达到 +${config.profitProtectionR}R 后启动移动止盈保护。`],
+    ["", "再入冷却", config.reentryCooldownMinutes + " 分钟", "同一标的退出后需重新通过入场检查。"]
+  ];
+  const safety = mock ? [
+    ["钱包访问", mock.walletAccess],
+    ["链上广播", mock.onchainBroadcast],
+    ["已发送飞书通知", mock.notificationSent]
+  ] : [];
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Agentic Strategy Lab · 策略与 Mock 审计</title>
+  <title>策略与模拟复盘 · Agentic Strategy Lab</title>
+  <link rel="icon" href="data:,">
   <style>
     :root {
       --bg: #07090d;
@@ -56,7 +112,7 @@ export function buildDashboard({ config, mock, timeline, generatedAt }) {
       --radius: 18px;
     }
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { scroll-padding-top: 88px; }
     body {
       margin: 0;
       color: var(--text);
@@ -97,7 +153,7 @@ export function buildDashboard({ config, mock, timeline, generatedAt }) {
       justify-content: space-between;
       gap: 20px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; font-weight: 720; letter-spacing: -.02em; }
+    .brand { text-decoration: none; display: flex; align-items: center; gap: 12px; font-weight: 720; letter-spacing: -.02em; }
     .mark {
       width: 34px; height: 34px; border-radius: 11px;
       display: grid; place-items: center;
@@ -116,30 +172,32 @@ export function buildDashboard({ config, mock, timeline, generatedAt }) {
       background: rgba(246,196,83,.07); border-radius: 999px;
       padding: 7px 11px; font: 700 12px ui-monospace, SFMono-Regular, monospace;
     }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
     main { position: relative; z-index: 1; }
     .hero {
       display: grid;
       grid-template-columns: 1.3fr .7fr;
       gap: 28px;
-      padding: 78px 0 38px;
+      padding: 48px 0 32px;
       align-items: end;
     }
     .eyebrow { color: var(--gold); font: 700 12px ui-monospace, SFMono-Regular, monospace; letter-spacing: .13em; text-transform: uppercase; }
-    h1 { margin: 14px 0 18px; font-size: clamp(42px, 7vw, 78px); line-height: .98; letter-spacing: -.065em; max-width: 850px; }
+    h1 { margin: 14px 0 18px; font-size: clamp(34px, 5vw, 56px); line-height: 1.2; letter-spacing: -.045em; max-width: 850px; }
     .lead { max-width: 720px; margin: 0; color: #aab3c0; font-size: 18px; line-height: 1.7; }
     .hero-card {
-      padding: 24px; border: 1px solid var(--line); border-radius: var(--radius);
+      min-width: 0; overflow-wrap: anywhere; padding: 24px; border: 1px solid var(--line); border-radius: var(--radius);
       background: linear-gradient(145deg, rgba(85,214,168,.12), rgba(16,20,27,.92) 48%);
       box-shadow: 0 24px 70px rgba(0,0,0,.28);
     }
     .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .1em; }
-    .pnl { margin: 12px 0 2px; color: var(--green); font-size: 46px; font-weight: 760; letter-spacing: -.055em; }
+    .pnl { margin: 12px 0 2px; font-size: clamp(28px, 4vw, 42px); font-weight: 760; letter-spacing: -.055em; }
     .subvalue { color: #b9c2ce; font-size: 14px; }
     .hero-card .divider { height: 1px; background: var(--line); margin: 22px 0; }
     .mini-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .mini strong { display: block; margin-top: 5px; font-size: 16px; }
-    .status-line { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 13px; margin-top: 20px; }
+    .status-line { font-size: 14px; margin-top: 20px; line-height: 1.65; }
+    .positive { color: var(--green); }
+    .negative { color: var(--red); }
+    .pending { color: var(--gold); }
     .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 86px; }
     .metric {
       padding: 19px; border: 1px solid var(--line); border-radius: 15px;
@@ -178,41 +236,37 @@ export function buildDashboard({ config, mock, timeline, generatedAt }) {
     .safety-row { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--line); }
     .safety { padding: 18px 22px; border-right: 1px solid var(--line); }
     .safety:last-child { border-right: 0; }
-    .safety strong { display: block; margin-top: 7px; color: var(--green); }
+    .safety strong { display: block; margin-top: 7px; }
     .timeline-tools { display: flex; align-items: center; justify-content: space-between; padding: 20px 22px; gap: 14px; }
-    .filters { display: flex; gap: 7px; flex-wrap: wrap; }
+    .filters { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 20px; }
     .filter {
       color: var(--muted); background: transparent; border: 1px solid var(--line);
       padding: 8px 11px; border-radius: 9px; cursor: pointer;
     }
-    .filter.active, .filter:hover { color: var(--text); background: #202734; }
-    .run-id { color: var(--muted); font: 12px ui-monospace, SFMono-Regular, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .filter[aria-pressed="true"], .filter:hover { color: var(--text); background: #202734; }
+    .run-id { color: var(--muted); font: 12px ui-monospace, SFMono-Regular, monospace; overflow-wrap: anywhere; }
     .timeline { padding: 0 22px 24px; }
     .event {
-      display: grid; grid-template-columns: 50px 16px minmax(0,1fr) auto;
+      display: grid; grid-template-columns: 62px 16px minmax(0,1fr);
       gap: 14px; min-height: 74px; align-items: start;
     }
-    .event-time { padding-top: 4px; color: #747f8e; font: 12px ui-monospace, SFMono-Regular, monospace; }
+    .event[hidden] { display: none; }
+    .event-time { padding-top: 4px; color: var(--muted); font: 12px ui-monospace, SFMono-Regular, monospace; }
     .rail { position: relative; height: 100%; display: flex; justify-content: center; }
     .rail::before { content: ""; position: absolute; top: 15px; bottom: -15px; width: 1px; background: var(--line); }
-    .event:last-child .rail::before { display: none; }
+    .event:not(:has(~ .event:not([hidden]))) .rail::before { display: none; }
     .rail-dot { position: relative; z-index: 1; width: 10px; height: 10px; margin-top: 5px; border: 2px solid var(--panel); border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 3px rgba(115,167,255,.12); }
     .event.trade .rail-dot { background: var(--gold); box-shadow: 0 0 0 3px rgba(246,196,83,.13); }
     .event.success .rail-dot { background: var(--green); box-shadow: 0 0 0 3px rgba(85,214,168,.13); }
-    .event-main { padding-bottom: 23px; }
+    .event-main { min-width: 0; padding-bottom: 14px; overflow-wrap: anywhere; }
     .event-title { font-weight: 680; letter-spacing: -.01em; }
     .event-desc { margin-top: 6px; color: var(--muted); font-size: 13px; line-height: 1.5; word-break: break-word; }
     .event pre {
-      display: none; overflow: auto; margin: 11px 0 0; padding: 13px;
+      white-space: pre-wrap; margin: 0; padding: 13px;
       color: #b8c3d1; background: #080b10; border: 1px solid #202733;
       border-radius: 10px; font-size: 11px; line-height: 1.55;
     }
-    .event.open pre { display: block; }
-    .details {
-      color: var(--muted); background: transparent; border: 0; cursor: pointer;
-      padding: 3px 0 0 10px; font-size: 12px;
-    }
-    .details:hover { color: var(--text); }
+    summary { width: fit-content; color: var(--blue); padding: 10px 0; cursor: pointer; font-size: 14px; }
     .notice {
       margin-top: 12px; padding: 20px 22px; display: flex; align-items: flex-start; gap: 13px;
       border: 1px solid rgba(246,196,83,.22); border-radius: 15px; background: rgba(246,196,83,.055);
@@ -220,6 +274,13 @@ export function buildDashboard({ config, mock, timeline, generatedAt }) {
     }
     footer { padding: 26px 0 44px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
     .footer-row { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+    @media (max-width: 800px) {
+      html { scroll-padding-top: 116px; }
+      .nav { flex-wrap: wrap; gap: 4px; padding: 8px 0 4px; }
+      .nav-links { order: 3; width: 100%; justify-content: space-around; gap: 0; }
+      .nav-links a { padding: 11px 7px; }
+      .brand { font-size: 14px; gap: 8px; }
+    }
     @media (max-width: 900px) {
       .hero { grid-template-columns: 1fr; padding-top: 54px; }
       .hero-card { max-width: 520px; }
@@ -231,209 +292,157 @@ export function buildDashboard({ config, mock, timeline, generatedAt }) {
     }
     @media (max-width: 640px) {
       .shell { width: min(100% - 24px, 1180px); }
-      .nav-links { display: none; }
       .mode { padding: 6px 8px; }
-      .hero { padding-top: 42px; }
+      .hero { padding-top: 28px; }
       .lead { font-size: 16px; }
-      .metrics, .exit-grid, .safety-row, .gates { grid-template-columns: 1fr; }
+      .metrics { margin-bottom: 48px; }
+      .metric { padding: 14px; }
+      .metric strong { font-size: 17px; }
+      .exit-grid, .safety-row, .gates { grid-template-columns: 1fr; }
       .gate, .safety { border-right: 0; border-bottom: 1px solid var(--line); min-height: auto; }
       .gate h3 { margin-top: 17px; }
       .section-head { align-items: start; flex-direction: column; }
       .timeline-tools { align-items: start; flex-direction: column; }
-      .event { grid-template-columns: 38px 14px minmax(0,1fr); }
-      .event .details { grid-column: 3; justify-self: start; padding: 0 0 18px; }
+      .event { gap: 8px; }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="shell nav">
-      <div class="brand"><span class="mark">A</span><span>Agentic Strategy Lab</span></div>
+      <a class="brand" href="#overview"><span class="mark">A</span><span>Agentic Strategy Lab</span></a>
       <nav class="nav-links" aria-label="页面导航">
-        <a href="#strategy">策略</a>
-        <a href="#mock">Mock 过程</a>
+        ${liveLink ? '<a href="/">返回实时看板</a>' : ""}
+        <a href="#strategy">策略规则</a>
+        <a href="#mock">模拟复盘</a>
       </nav>
-      <span class="mode"><span class="dot"></span><span id="modeLabel">SHADOW</span></span>
+      <span class="mode">${preview ? "示例配置" : "只读快照"}</span>
     </div>
   </header>
-  <main class="shell">
+  <main class="shell" id="overview">
     <div class="hero">
       <div>
-        <div class="eyebrow">Traceable by design · 每个动作可追溯</div>
-        <h1>看懂每一次决策，而不是只看盈亏。</h1>
-        <p class="lead">这是 Binance Agentic Stock Bot 的本地策略快照。页面把风险门、入场逻辑、退出条件和最新 Mock 往返交易放在同一条证据链中。</p>
+        <div class="eyebrow">Agentic Stock Bot · 本地快照</div>
+        <h1>策略与模拟复盘</h1>
+        <p class="lead">${preview
+          ? "未找到 config.json，当前仅预览 config.example.json 中的策略规则。"
+          : "策略参数来自生成快照时的配置。模拟使用合成价格，盈亏仅供核对流程，无法证明实盘成交或收益。"}</p>
+        <div class="status-line">生成于 ${dateTime(generatedAt)}（北京时间）</div>
       </div>
       <aside class="hero-card" aria-label="最新 Mock 结果">
-        <div class="label">Latest mock · realized PnL</div>
-        <div class="pnl" id="heroPnl">+$0.00</div>
-        <div class="subvalue" id="heroReturn">+0.00% · TAKE_PROFIT</div>
+        ${mock ? `<div class="label">${escape(mock.symbol)} · 模拟盈亏（USDT）</div>
+        <div class="pnl ${mock.realizedPnlUsdt > 0 ? "positive" : mock.realizedPnlUsdt < 0 ? "negative" : ""}" id="heroPnl">${signed(mock.realizedPnlUsdt)}</div>
+        <div class="subvalue" id="heroReturn">${signed(mock.returnPct)}% · ${escape(mock.exitReason)}</div>
         <div class="divider"></div>
         <div class="mini-grid">
-          <div class="mini"><span class="label">投入</span><strong id="heroSpend">0 USDT</strong></div>
-          <div class="mini"><span class="label">回收</span><strong id="heroProceeds">0 USDT</strong></div>
+          <div class="mini"><span class="label">投入</span><strong>${money(mock.amountUsdt)} USDT</strong></div>
+          <div class="mini"><span class="label">回收</span><strong>${money(mock.proceedsUsdt)} USDT</strong></div>
         </div>
-        <div class="status-line"><span class="dot"></span>飞书送达 · 本地结果已保存</div>
+        <div class="status-line">模拟完成于 ${dateTime(mock.completedAt)}（北京时间）<br>
+          <span class="${mock.notificationSent === true ? "positive" : "pending"}">${mock.notificationSent === true ? "飞书已发送" : "飞书未确认发送"}</span>
+          · <a href="#mock">查看复盘</a></div>` : `
+        <div class="label">Mock · 模拟复盘</div>
+        <h2>${preview ? "策略预览" : "暂无模拟记录"}</h2>
+        <div class="status-line"><a href="#strategy">查看入场与退出规则</a></div>`}
       </aside>
     </div>
-    <div class="metrics" id="metrics"></div>
+    <div class="metrics" id="metrics">${metrics.map(([label, value]) =>
+      `<div class="metric"><span class="label">${label}</span><strong>${escape(value)}</strong></div>`
+    ).join("")}</div>
 
     <section id="strategy">
       <div class="section-head">
-        <div><div class="eyebrow">01 · Strategy system</div><h2>策略不是预测，是一组硬门槛</h2></div>
-        <div class="section-copy">只有市场状态、15 分钟趋势、方向一致性、可执行成本和安全检查同时通过，才允许从候选池中选择最高排名标的。</div>
+        <div><div class="eyebrow">01 · Strategy system</div><h2>入场与退出规则</h2></div>
+        <div class="section-copy">候选标的按扣除成本后的信号强度排序。实盘还需逐笔确认，提交前会再次检查报价和风险。</div>
       </div>
       <div class="panel">
-        <div class="universe" id="universe"></div>
-        <div class="gates" id="gates"></div>
+        <div class="universe" id="universe">${config.symbols.map((symbol) => `<span class="ticker">${escape(symbol)}</span>`).join("")}</div>
+        <div class="gates" id="gates">${gates.map(([title, description], index) =>
+          `<article class="gate"><span class="gate-num">GATE 0${index + 1}</span><h3>${title}</h3><p>${escape(description)}</p></article>`
+        ).join("")}</div>
       </div>
-      <div class="exit-grid" id="exitGrid"></div>
+      <div class="exit-grid" id="exitGrid">${exits.map(([className, label, value, copy]) =>
+        `<article class="exit-card ${className}"><span class="label">${label}</span><strong>${escape(value)}</strong><div class="subvalue">${escape(copy)}</div></article>`
+      ).join("")}</div>
     </section>
 
     <section id="mock">
       <div class="section-head">
-        <div><div class="eyebrow">02 · Mock audit trail</div><h2>一次完整往返，13 个可验证动作</h2></div>
-        <div class="section-copy">Mock 使用合成价格验证状态机，不访问钱包、不签名、不广播。合约地址仍来自当次币安官方 BSC RWA 列表。</div>
+        <div><div class="eyebrow">02 · Mock audit trail</div><h2>模拟复盘</h2></div>
+        <div class="section-copy">Mock 使用合成价格验证模拟买卖流程，不访问钱包、不签名、不广播。合约地址来自当次币安官方 BSC RWA 列表。</div>
       </div>
-      <div class="panel">
-        <div class="flow" id="flow"></div>
-        <div class="safety-row" id="safety"></div>
-        <div class="timeline-tools">
-          <div class="filters" role="group" aria-label="时间线筛选">
-            <button class="filter active" data-filter="all">全部</button>
-            <button class="filter" data-filter="trade">交易决策</button>
-            <button class="filter" data-filter="system">系统与通知</button>
-          </div>
-          <div class="run-id" id="runId"></div>
+      ${mock ? `<div class="panel">
+        <div class="flow" id="flow">
+          <div class="flow-node"><span class="label">投入 · USDT</span><strong>${money(mock.amountUsdt)}</strong></div>
+          <div class="arrow">→</div>
+          <div class="flow-node"><span class="label">持有 · ${escape(mock.symbol)}</span><strong>${escape(mock.quantity)}</strong></div>
+          <div class="arrow">→</div>
+          <div class="flow-node"><span class="label">回收 · USDT</span><strong>${money(mock.proceedsUsdt)}</strong></div>
         </div>
-        <div class="timeline" id="timeline"></div>
-      </div>
-      <div class="notice"><span>⚠</span><span>此页面展示的是 Mock 证据，不是链上成交证明。模拟盈利不代表真实收益；真实交易还会受到流动性、手续费、滑点、钱包策略和市场变化影响。</span></div>
+        <div class="safety-row" id="safety">${safety.map(([label, value]) =>
+          `<div class="safety"><span class="label">${label}</span><strong>${value === true ? "是" : value === false ? "否" : "未记录"}</strong></div>`
+        ).join("")}</div>
+        <div class="timeline-tools">
+          <div>${timeline.length ? timeline.length + " 条操作记录" : "未找到本次运行的操作记录"}</div>
+          <div class="run-id" id="runId">RUN ${escape(mock.runId)}</div>
+        </div>
+        ${timeline.length ? `<div class="timeline" id="timeline">
+          <div class="filters" role="group" aria-label="时间线筛选">
+            <button class="filter" data-filter="all" aria-pressed="true">全部</button>
+            <button class="filter" data-filter="trade" aria-pressed="false">交易决策</button>
+            <button class="filter" data-filter="system" aria-pressed="false">系统与通知</button>
+          </div>
+          ${timeline.map(renderEvent).join("")}
+          <p id="noMatches" role="status" hidden>当前分类没有记录，可选择“全部”查看。</p>
+        </div>` : ""}
+      </div>` : `<div class="notice">${preview
+        ? "请先按 README 的 Setup 步骤准备本地配置。"
+        : "本地尚无已保存的 Mock 结果。可按 README 的 Mock 步骤生成记录，该步骤会联网并尝试发送飞书通知。"}
+        ${liveLink ? "生成结果后刷新此页。" : "生成结果后重新运行 npm run dashboard:open 更新快照。"}
+      </div>`}
     </section>
   </main>
   <footer>
     <div class="shell footer-row">
-      <span>LOCAL SNAPSHOT · 不包含凭据、Session Token 或私钥</span>
-      <span id="generatedAt"></span>
+      <span>本地只读快照 · 时间均为北京时间</span>
+      <a href="#overview">返回概览</a>
     </div>
   </footer>
   <script>
-    const DATA = ${payload};
-    const money = (value, digits = 2) => Number(value).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-    const time = (value) => new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(value));
-    const eventMap = {
-      startup: ["启动 Mock 运行", "加载 Shadow 配置并声明零钱包访问"],
-      mock_trade: ["Mock 状态机", "开始或完成本次模拟往返"],
-      external_api_call: ["官方合约数据", "读取 Binance 官方 BSC RWA 列表"],
-      buy_submission: ["模拟买入", "记录投入、合约、价格与数量"],
-      position_change: ["持仓状态变化", "在 FLAT 与 LONG 之间更新模拟状态"],
-      exit_decision: ["退出条件触发", "达到 TAKE_PROFIT，生成卖出决策"],
-      sell_submission: ["模拟卖出", "记录回收金额与模拟订单"],
-      feishu_notification: ["飞书通知", "发送本次 Mock 结果"],
-      mock_result_saved: ["结果落盘", "保存独立 JSON 结果文件"]
-    };
-    const tradeEvents = new Set(["buy_submission", "position_change", "exit_decision", "sell_submission"]);
-
-    document.getElementById("modeLabel").textContent = DATA.config.mode.toUpperCase();
-    document.getElementById("heroPnl").textContent = "+$" + money(DATA.mock.realizedPnlUsdt);
-    document.getElementById("heroReturn").textContent = "+" + money(DATA.mock.returnPct) + "% · " + DATA.mock.exitReason;
-    document.getElementById("heroSpend").textContent = money(DATA.mock.amountUsdt) + " USDT";
-    document.getElementById("heroProceeds").textContent = money(DATA.mock.proceedsUsdt) + " USDT";
-    document.getElementById("runId").textContent = "RUN " + DATA.mock.runId;
-    document.getElementById("generatedAt").textContent = "生成于 " + new Date(DATA.generatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
-
-    const metrics = [
-      ["单笔上限", money(DATA.config.maxTradeUsdt) + " USDT"],
-      ["日亏损停止", "−" + money(DATA.config.dailyLossLimitUsdt) + " USDT"],
-      ["最大持仓", DATA.config.maxOpenPositions + " 个"],
-      ["入场周期", DATA.config.entryIntervalMinutes + " 分钟"]
-    ];
-    document.getElementById("metrics").innerHTML = metrics.map(([label, value]) =>
-      '<div class="metric"><span class="label">' + label + '</span><strong>' + value + '</strong></div>'
-    ).join("");
-    document.getElementById("universe").innerHTML = DATA.config.symbols.map((symbol) => '<span class="ticker">' + symbol + '</span>').join("");
-
-    const gates = [
-      ["市场状态", "仅接受 openState=true 且 reasonCode=TRADING。"],
-      ["15 分钟趋势", "闭合 1 分钟 K 线累计涨幅 ≥ " + DATA.config.minTrend15mPct + "%。"],
-      ["方向一致性", "最近 15 次变化至少 " + DATA.config.minDirectionalMinutes + " 次上涨。"],
-      ["可执行成本", "买入后立即卖回的报价成本 ≤ " + DATA.config.maxRoundTripCostPct + "%。"],
-      ["安全与来源", "合约必须来自官方 BSC RWA 列表；审计不可用只走已确认窄例外。"]
-    ];
-    document.getElementById("gates").innerHTML = gates.map(([title, description], index) =>
-      '<article class="gate"><span class="gate-num">GATE 0' + (index + 1) + '</span><h3>' + title + '</h3><p>' + description + '</p></article>'
-    ).join("");
-
-    const exits = [
-      ["stop", "止损", "−" + DATA.config.stopLossPct + "%", "使用可执行卖出报价判断"],
-      ["take", "止盈", "+" + DATA.config.takeProfitPct + "%", "达到阈值后提交退出"],
-      ["", "再入冷却", DATA.config.reentryCooldownMinutes + " 分钟", "同一标的退出后重新过门"]
-    ];
-    document.getElementById("exitGrid").innerHTML = exits.map(([className, label, value, copy]) =>
-      '<article class="exit-card ' + className + '"><span class="label">' + label + '</span><strong>' + value + '</strong><div class="subvalue">' + copy + '</div></article>'
-    ).join("");
-
-    document.getElementById("flow").innerHTML = [
-      '<div class="flow-node"><span class="label">Start · USDT</span><strong>' + money(DATA.mock.amountUsdt) + '</strong></div>',
-      '<div class="arrow">→</div>',
-      '<div class="flow-node"><span class="label">Long · ' + DATA.mock.symbol + '</span><strong>' + DATA.mock.quantity + '</strong></div>',
-      '<div class="arrow">→</div>',
-      '<div class="flow-node"><span class="label">Exit · USDT</span><strong>' + money(DATA.mock.proceedsUsdt) + '</strong></div>'
-    ].join("");
-    document.getElementById("safety").innerHTML = [
-      ["钱包访问", DATA.mock.walletAccess ? "是" : "否"],
-      ["链上广播", DATA.mock.onchainBroadcast ? "是" : "否"],
-      ["飞书通知", DATA.mock.notificationSent ? "成功" : "失败"]
-    ].map(([label, value]) => '<div class="safety"><span class="label">' + label + '</span><strong>' + value + '</strong></div>').join("");
-
-    function renderTimeline(filter = "all") {
-      const records = DATA.timeline.filter((record) => {
-        if (filter === "trade") return tradeEvents.has(record.event);
-        if (filter === "system") return !tradeEvents.has(record.event);
-        return true;
-      });
-      document.getElementById("timeline").innerHTML = records.map((record) => {
-        const mapped = eventMap[record.event] || [record.event, "记录系统动作"];
-        const category = tradeEvents.has(record.event) ? "trade" : (record.status === "succeeded" ? "success" : "system");
-        const detail = JSON.stringify(record.details, null, 2);
-        return '<article class="event ' + category + '">' +
-          '<div class="event-time">' + time(record.timestamp) + '</div>' +
-          '<div class="rail"><span class="rail-dot"></span></div>' +
-          '<div class="event-main"><div class="event-title">' + String(record.sequence).padStart(2, "0") + ' · ' + mapped[0] + '</div>' +
-          '<div class="event-desc">' + mapped[1] + ' · <span class="label">' + record.status + '</span></div>' +
-          '<pre>' + detail.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + '</pre></div>' +
-          '<button class="details" aria-label="展开原始详情">详情</button></article>';
-      }).join("");
-      document.querySelectorAll(".details").forEach((button) => {
-        button.addEventListener("click", () => {
-          const event = button.closest(".event");
-          event.classList.toggle("open");
-          button.textContent = event.classList.contains("open") ? "收起" : "详情";
-        });
-      });
-    }
-    document.querySelectorAll(".filter").forEach((button) => {
+    const filters = document.querySelectorAll(".filter");
+    const events = document.querySelectorAll(".event");
+    filters.forEach((button) => {
       button.addEventListener("click", () => {
-        document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
-        button.classList.add("active");
-        renderTimeline(button.dataset.filter);
+        filters.forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+        const filter = button.dataset.filter;
+        events.forEach((event) => {
+          event.hidden = filter !== "all" && event.dataset.category !== filter;
+        });
+        document.getElementById("noMatches").hidden = Boolean(document.querySelector(".event:not([hidden])"));
       });
     });
-    renderTimeline();
   </script>
 </body>
 </html>`;
 }
 
-async function main() {
-  const config = JSON.parse(await readFile(resolve(projectRoot, "config.json"), "utf8"));
-  const mock = await loadLatestMock();
-  const timeline = await loadTimeline(mock.runId);
-  const html = buildDashboard({
+export async function loadStrategyDashboard(configPath, { liveLink = false } = {}) {
+  const source = await readFile(resolve(projectRoot, configPath || "config.json"), "utf8")
+    .catch((error) => !configPath && error.code === "ENOENT" ? null : Promise.reject(error));
+  const config = JSON.parse(source ?? await readFile(resolve(projectRoot, "config.example.json"), "utf8"));
+  const mock = source === null ? null : await loadLatestMock();
+  return buildDashboard({
     config,
     mock,
-    timeline,
+    timeline: mock ? await loadTimeline(mock.runId, config.traceFile) : [],
+    preview: source === null,
+    liveLink,
     generatedAt: new Date().toISOString()
   });
+}
+
+async function main() {
+  const html = await loadStrategyDashboard(process.env.BOT_CONFIG);
   await mkdir(dirname(outputPath), { recursive: true });
   await writeFile(outputPath, html, "utf8");
   console.log(outputPath);

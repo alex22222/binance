@@ -14,6 +14,6 @@
     "patch:baw-session": "node scripts/patch-baw-session-persistence.mjs",
     "check:baw-session": "node scripts/patch-baw-session-persistence.mjs --check",
     "test:feishu": "NODE_OPTIONS=--use-env-proxy node src/bot.mjs --test-feishu",
-    "test": "node --test"
+    "test": "node --test test/*.test.mjs"
   }
 }

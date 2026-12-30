@@ -91,10 +91,13 @@ test("signed-in markup renders the external archive and keeps the daily report",
   assert.match(html, /id="health-imaging-title">影像所见/);
   assert.match(html, /id="health-findings-title">各年异常/);
   assert.match(html, /id="health-advice-title">健康建议/);
-  assert.match(html, new RegExp(`data-year="2091" data-metric="alt" class="health-high"><span class="health-year">2091</span>${token}`));
-  assert.match(html, /data-year="2091" data-metric="bp" class="health-watch"><span class="health-year">2091<\/span>121\/81<span class="health-cell-note">正常高值<\/span>/);
-  assert.match(html, /data-year="2092" data-metric="alt" class="health-missing"><span class="health-year">2092<\/span>未查/);
-  assert.match(html, /data-year="2092" data-metric="liver" class="health-missing"><span class="health-year">2092<\/span>未查/);
+  assert.match(html, /href="#health-archive-title"/);
+  assert.match(html, /href="#health-advice-title"/);
+  assert.match(html, /href="#health-log-title"/);
+  assert.match(html, new RegExp(`data-year="2091" data-metric="alt" class="health-high"><span class="health-year">2091-06-06</span>${token}`));
+  assert.match(html, /data-year="2091" data-metric="bp" class="health-watch"><span class="health-year">2091-06-06<\/span>121\/81<span class="health-cell-note">正常高值<\/span>/);
+  assert.match(html, /data-year="2092" data-metric="alt" class="health-missing"><span class="health-year">2092-07-07<\/span>未查/);
+  assert.match(html, /data-year="2092" data-metric="liver" class="health-missing"><span class="health-year">2092-07-07<\/span>未查/);
   assert.match(html, /EX-FIXTURE-1/);
   assert.match(html, /该年没有列入异常清单/);
   assert.match(html, /&lt;script&gt;/);
@@ -115,6 +118,7 @@ test("signed-in markup renders the external archive and keeps the daily report",
   });
   assert.match(unloaded, /4321 步|4,321 步/);
   assert.match(unloaded, /体检档案未加载/);
+  assert.doesNotMatch(unloaded, /href="#health-advice-title"/);
   assert.doesNotMatch(unloaded, /data-archive="metrics"|FIXTURE-ARCHIVE-7Q/);
 });
 
@@ -216,7 +220,7 @@ test("the signed-in page reads the archive file and other requests do not", asyn
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /还没有健康日报/);
-  assert.match(html, new RegExp(`data-year="2091" data-metric="alt" class="health-high"><span class="health-year">2091</span>${token}`));
+  assert.match(html, new RegExp(`data-year="2091" data-metric="alt" class="health-high"><span class="health-year">2091-06-06</span>${token}`));
   assert.match(html, /data-archive="imaging"/);
   assert.match(html, /各年异常/);
   assert.match(html, /健康建议/);

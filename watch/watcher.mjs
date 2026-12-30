@@ -117,8 +117,8 @@ async function wb(action, args = {}) {
 
 let tabReady = false;
 
-async function ensureTab(force = false) {
-  if (tabReady && !force) return;
+async function ensureTab() {
+  if (tabReady) return;
   try {
     const tab = await wb("find_tab", { url: DASHBOARD_URL });
     if (tab?.tabId) { tabReady = true; return; }
@@ -153,6 +153,10 @@ function buildAttemptJs(signal, click, forceRefresh = true) {
     if (wantAddr && contract && !contract.includes(wantAddr))
       return { status: "mismatch", detail: "contract=" + contract + " want=" + wantAddr, badge };
     if (!${click ? "true" : "false"}) return { status: "ready", detail: "title=" + title, badge };
+    const approvalId = panel.dataset.approvalId;
+    if (!approvalId) return { status: "disabled", detail: "缺少审批编号", badge };
+    const clickKey = "feishu-order-watch:" + approvalId;
+    if (sessionStorage.getItem(clickKey)) return { status: "duplicate", approvalId };
     const check = panel.querySelector("label.approval-check input[type=checkbox]");
     let auditChecked = null;
     if (check) {
@@ -165,20 +169,23 @@ function buildAttemptJs(signal, click, forceRefresh = true) {
       if (!auditChecked) return { status: "audit-check-failed", badge };
     }
     if (btn.disabled) return { status: "disabled", detail: "auditChecked=" + auditChecked, badge };
+    sessionStorage.setItem(clickKey, "clicked");
     btn.click();
-    return { status: "clicked", detail: "title=" + title + " auditChecked=" + auditChecked, badge };
+    return { status: "clicked", approvalId, detail: "title=" + title + " auditChecked=" + auditChecked, badge };
   })()`;
 }
-// 点击后验证：结果区“已提交”/按钮禁用/卡片消失 = 成功；“决策未记录” = 后端拒绝，不可重试
-const VERIFY_JS = `(() => {
-  const result = (document.querySelector(".approval .approval-result")?.textContent || "").trim();
-  const btn = document.querySelector("button.approval-button.approve");
-  if (result.includes("决策未记录")) return { status: "submit-error", detail: result };
-  if (result.includes("已提交")) return { status: "verified", detail: result };
-  if (!btn) return { status: "verified", detail: "卡片已消失(已处理)" };
-  if (btn.disabled) return { status: "verified", detail: "按钮已禁用(已提交) result=" + result };
-  return { status: "unverified", detail: "result=" + result };
-})()`;
+// 禁用、消失或换卡都不能证明本笔决定已经记录。
+function buildVerifyJs(approvalId) {
+  return `(() => {
+    const panel = document.querySelector("#approval .approval");
+    if (!panel?.dataset.approvalId || panel.dataset.approvalId !== ${JSON.stringify(approvalId)})
+      return { status: "unverified", detail: "未找到原审批卡" };
+    const result = (panel.querySelector(".approval-result")?.textContent || "").trim();
+    if (result.includes("决策未记录")) return { status: "submit-error", detail: result };
+    if (panel.dataset.status === "APPROVED_PENDING_REVALIDATION") return { status: "verified", detail: result };
+    return { status: "unverified", detail: result };
+  })()`;
+}
 
 async function evaluate(js) {
   const res = await wb("evaluate", { code: js });
@@ -191,30 +198,32 @@ async function handleSignal(signal) {
   const deadline = Date.now() + CARD_WAIT_MS;
   const fastUntil = Date.now() + 30_000;
   let lastNote = "";
-  let clicks = 0;
   while (Date.now() < deadline) {
     try {
       const attempt = await evaluate(buildAttemptJs(signal, true));
+      if (attempt.status === "duplicate") {
+        log(`本标签页已点击过审批 ${attempt.approvalId}，跳过重复点击`);
+        return;
+      }
       if (attempt.status === "clicked") {
-        clicks += 1;
         log(`已点击确认按钮(${attempt.detail})，验证提交结果…`);
         // 页面每 3s 重渲染一次：等满一个渲染周期再验证，未决再补一次，避免误重试导致重复提交
         let verify = null;
         for (const wait of [3200, 2000]) {
           await new Promise(r => setTimeout(r, wait));
-          verify = await evaluate(VERIFY_JS);
+          verify = await evaluate(buildVerifyJs(attempt.approvalId));
           if (verify.status !== "unverified") break;
         }
         if (verify.status === "verified") {
-          log(`已确认: ${signal.side} ${signal.symbol} → ${verify.detail}`);
+          log(`已记录审批: ${signal.side} ${signal.symbol} → ${verify.detail}`);
           return;
         }
         if (verify.status === "submit-error") {
           log(`提交被后端拒绝: ${verify.detail}，放弃重试: ${signal.side} ${signal.symbol}`);
           return;
         }
-        log(`提交未确认(${verify.detail})` + (clicks < 3 ? "，重试点击…" : "，已达重试上限"));
-        if (clicks >= 3) return;
+        log(`审批结果未核实(${verify.detail})，停止点击，请人工核对 ${attempt.approvalId}`);
+        return;
       } else if (attempt.status === "not-found") {
         if (lastNote !== "not-found") { log("等待“待确认订单”卡片出现…"); lastNote = "not-found"; }
       } else if (attempt.status === "disabled") {
@@ -226,9 +235,9 @@ async function handleSignal(signal) {
         if (lastNote !== note) { log(`未就绪: ${attempt.status} ${attempt.detail || ""} badge=${attempt.badge || ""}`); lastNote = note; }
       }
     } catch (err) {
-      log(`页面操作出错: ${err.message}`);
+      log(`页面操作结果未核实，请人工核对: ${err.message}`);
       tabReady = false;
-      try { await ensureTab(true); } catch { /* ignore */ }
+      return;
     }
     // 自适应间隔：信号后前 30s 每 2s 一探（卡片通常立刻出现），之后每 5s
     await new Promise(r => setTimeout(r, Date.now() < fastUntil ? 2000 : CARD_RETRY_MS));
@@ -289,4 +298,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   });
 }
 
-export { parseSignal, buildAttemptJs, VERIFY_JS };
+export { parseSignal, buildAttemptJs, buildVerifyJs };

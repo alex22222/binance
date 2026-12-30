@@ -9,6 +9,7 @@ import { activateEmergencyStop, clearEmergencyStop } from "../src/reliability.mj
 import { createTracer } from "../src/trace.mjs";
 import { approvalDecisionStatus, recordApprovalDecision } from "../src/approvals.mjs";
 import { createHealthRouter } from "../src/health-routes.mjs";
+import { loadStrategyDashboard } from "./generate-strategy-dashboard.mjs";
 
 const projectRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const configPath = resolve(projectRoot, process.env.BOT_CONFIG || "config.json");
@@ -23,6 +24,16 @@ const routeHealth = createHealthRouter({
 
 async function loadConfig() {
   return JSON.parse(await readFile(configPath, "utf8"));
+}
+
+function snapshotFor(config) {
+  return loadDashboardSnapshot({
+    config,
+    statePath: resolve(projectRoot, config.stateFile),
+    tracePath: resolve(projectRoot, config.traceFile),
+    emergencyStopPath: resolve(projectRoot, config.emergencyStopFile),
+    approvalDecisionDirectory: resolve(projectRoot, config.approvalDecisionDirectory)
+  });
 }
 
 async function stopBot(config, reason) {
@@ -60,23 +71,20 @@ function requireLocalOrigin(request) {
 const server = createServer(async (request, response) => {
   try {
     if (await routeHealth(request, response)) return;
-    if (request.method === "GET" && request.url === "/") {
+    if (request.method === "GET" && ["/", "/strategy"].includes(request.url)) {
+      const html = request.url === "/" ? liveDashboardHtml() :
+        await loadStrategyDashboard(process.env.BOT_CONFIG, { liveLink: true });
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(liveDashboardHtml());
+      response.end(html);
       return;
     }
     if (request.method === "GET" && request.url === "/api/snapshot") {
       const config = await loadConfig();
-      const snapshot = await loadDashboardSnapshot({
-        configPath,
-        statePath: resolve(projectRoot, config.stateFile),
-        tracePath: resolve(projectRoot, config.traceFile),
-        emergencyStopPath: resolve(projectRoot, config.emergencyStopFile)
-      });
+      const snapshot = await snapshotFor(config);
       response.writeHead(200, {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
@@ -127,9 +135,8 @@ const server = createServer(async (request, response) => {
       }
       const body = await readJsonBody(request);
       const config = await loadConfig();
-      const state = JSON.parse(await readFile(resolve(projectRoot, config.stateFile), "utf8"));
-      const approval = state.approvalRequest;
-      if (!approval || body.approvalId !== approval.approvalId) {
+      const { approvalRequest: approval } = await snapshotFor(config);
+      if (!approval?.canDecide || body.approvalId !== approval.approvalId) {
         response.writeHead(409, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         response.end(JSON.stringify({ success: false, error: "Approval request is no longer current" }));
         return;
@@ -144,6 +151,11 @@ const server = createServer(async (request, response) => {
       if (body.decision === "APPROVE" && auditUnavailable && body.auditUnavailableAcknowledged !== true) {
         response.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         response.end(JSON.stringify({ success: false, error: "Explicit acknowledgment of unavailable security audit required" }));
+        return;
+      }
+      if (body.decision === "APPROVE" && !approval.canApprove) {
+        response.writeHead(409, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        response.end(JSON.stringify({ success: false, error: "Approval blocked by current bot or position state" }));
         return;
       }
       const decision = {
@@ -185,6 +197,16 @@ const server = createServer(async (request, response) => {
     response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     response.end("Not found");
   } catch (error) {
+    if (request.url === "/strategy") {
+      response.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      response.end('<!doctype html><html lang="zh-CN"><meta name="viewport" content="width=device-width, initial-scale=1"><title>复盘暂不可用</title><h1>策略复盘暂不可用</h1><p>请检查配置、模拟记录和运行日志后重试。</p><a href="/strategy">重试</a> · <a href="/">返回实时看板</a></html>');
+      return;
+    }
+    if (error.code === "ENOENT" && error.path === configPath) {
+      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ code: "CONFIG_MISSING", custom: Boolean(process.env.BOT_CONFIG) }));
+      return;
+    }
     response.writeHead(500, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store"

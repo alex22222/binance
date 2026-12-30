@@ -88,7 +88,7 @@ test("the health page renders trends, escapes the note, and follows the shell", 
   assert.match(html, /9000 步|9,000 步/);
   assert.match(html, /<polyline /);
   assert.match(html, /aria-label="步数，区间内 2 个有值的日期/);
-  assert.match(html, /href="\/health\/daily\?range=30d"/);
+  assert.match(html, /href="\/health\/daily\?range=30d#health-trends-title"/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>alert\(1\)/);
   assert.match(html, /多睡一会儿。/);
@@ -110,6 +110,22 @@ test("the health page renders trends, escapes the note, and follows the shell", 
   const empty = personalHealthHtml({ days: [], today: "2099-01-02" });
   assert.match(empty, /还没有健康日报/);
   assert.equal(empty.match(/aria-current="page"/g).length, 1);
+});
+
+test("health navigation keeps the selected range and offers a way out of an empty trend window", () => {
+  const days = [{ date: "2099-01-01", steps: 1000 }];
+  const stale = personalHealthHtml({ days, today: "2099-01-12" });
+  assert.match(stale, /今日暂无日报/);
+  assert.match(stale, /近 7 天没有日报/);
+  assert.match(stale, /href="#health-log-title">查看逐日明细/);
+  assert.doesNotMatch(stale, /href="#health-archive-title"|href="#health-advice-title"/);
+  const month = personalHealthHtml({ days, today: "2099-01-12", range: "30d" });
+  assert.match(month, /href="\/health\/daily\?range=30d" aria-current="page"/);
+  assert.match(month, /href="\/health\/daily\?range=7d#health-trends-title"/);
+  assert.match(month, /aria-label="步数，区间内 1 个有值的日期/);
+  assert.doesNotMatch(month, /近 30 天没有日报/);
+  const empty = personalHealthHtml({ days: [], today: "2099-01-12" });
+  assert.doesNotMatch(empty, /href="#health-(?:log|trends)-title"/);
 });
 
 test("daily summary uses the latest day while the charts date their last observation", () => {
@@ -195,7 +211,9 @@ test("private report reads, scoped ingest, and browser sign-in work through the 
 
   const login = await request(anon.headers.get("location"));
   assert.equal(login.status, 200);
-  assert.match(await login.text(), /type="password"/);
+  const loginHtml = await login.text();
+  assert.match(loginHtml, /type="password"/);
+  assert.match(loginHtml, /href="\/">返回实时看板/);
   const form = (next, password = "fixture-password", formOrigin = origin) => request("/login", {
     method: "POST", headers: { origin: formOrigin },
     body: new URLSearchParams({ username: "fixture-user", password, next })
@@ -216,7 +234,8 @@ test("private report reads, scoped ingest, and browser sign-in work through the 
   assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   const html = await page.text();
-  assert.match(html, /href="\/health\/daily\?range=30d" aria-current="true"/);
+  assert.match(html, /href="\/health\/daily\?range=30d#health-trends-title" aria-current="true"/);
+  assert.match(html, /href="\/">返回实时看板/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(html, /action="\/logout"/);
   assert.equal((await request("/api/health/daily", { headers: { cookie } })).status, 200);
@@ -235,9 +254,30 @@ test("private report reads, scoped ingest, and browser sign-in work through the 
   assert.deepEqual(remaining.days.map((day) => day.date), ["2099-01-02"]);
 });
 
+test("proxied health pages keep navigation within the private report", async (t) => {
+  const { request } = await startDashboard(t, { DASHBOARD_PUBLIC_ORIGIN: "https://health.example" });
+  const headers = { "x-forwarded-host": "health.example", "x-forwarded-proto": "https" };
+  const login = await request("/login", { headers });
+  assert.doesNotMatch(await login.text(), /href="\/"/);
+  const page = await request("/health/daily", {
+    headers: { ...headers, authorization: "Basic " + Buffer.from("fixture-user:fixture-password").toString("base64") }
+  });
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(await page.text(), /href="\/"/);
+});
+
 test("missing read credentials or ingest token keeps private routes closed", async (t) => {
   const { request, dir } = await startDashboard(t, { DASHBOARD_PASSWORD: "", HEALTH_INGEST_TOKEN: "" });
-  assert.equal((await request("/health/daily")).status, 503);
+  const page = await request("/health/daily");
+  assert.equal(page.status, 503);
+  assert.match(page.headers.get("content-type"), /text\/html/);
+  const html = await page.text();
+  assert.match(html, /DASHBOARD_USERNAME.*DASHBOARD_PASSWORD/);
+  assert.match(html, /href="\/">返回实时看板/);
+  assert.doesNotMatch(html, /<form|fixture-user/);
+  const proxy = await request("/login", { headers: { "x-forwarded-proto": "https" } });
+  assert.equal(proxy.status, 503);
+  assert.doesNotMatch(await proxy.text(), /<form|href="\/"|DASHBOARD_/);
   assert.equal((await request("/api/health/daily")).status, 503);
   const result = await request("/api/health/daily", {
     method: "POST", headers: { authorization: "Bearer fixture-ingest", "content-type": "application/json" },
