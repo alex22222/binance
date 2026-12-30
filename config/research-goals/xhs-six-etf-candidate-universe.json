@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "researchGoalId": "xhs-six-etf-momentum-effectiveness-v1",
+  "registeredOn": "2026-11-16",
+  "timezone": "Asia/Shanghai",
+  "status": "CANDIDATE_MAPPING_ONLY",
+  "originalAuthorSymbolsConfirmed": false,
+  "independentVariantFrozen": false,
+  "selectionBasis": "按原帖六类资产登记可核实身份和上市日期的候选产品；未按收益排名选取，尚未运行本候选池回测。不能把候选代码写成作者原代码。",
+  "symbols": [
+    {
+      "category": "红利低波",
+      "symbol": "512890.SH",
+      "name": "华泰柏瑞中证红利低波动ETF",
+      "listingDate": "2019-01-18",
+      "listingSource": "https://www.sse.com.cn/disclosure/fund/announcement/c/new/2024-08-31/512890_20240831_BRLM.pdf",
+      "sourceType": "ISSUER_REPORT_ON_EXCHANGE",
+      "evidenceReadMode": "SEARCH_EXCERPT",
+      "rawDocumentSaved": false
+    },
+    {
+      "category": "豆粕",
+      "symbol": "159985.SZ",
+      "name": "华夏饲料豆粕期货ETF",
+      "listingDate": "2019-12-05",
+      "listingSource": "https://www.szse.cn/disclosure/notice/fund/t20191202_572313.html",
+      "sourceType": "EXCHANGE_NOTICE",
+      "evidenceReadMode": "SEARCH_EXCERPT",
+      "rawDocumentSaved": false
+    },
+    {
+      "category": "黄金",
+      "symbol": "518880.SH",
+      "name": "华安黄金ETF",
+      "listingDate": "2013-07-29",
+      "listingSource": "https://wap.huaan.com.cn/news/2013-07-29/175178_1.shtml",
+      "sourceType": "ISSUER_NOTICE",
+      "evidenceReadMode": "WEB_PAGE_TEXT",
+      "rawDocumentSaved": false
+    },
+    {
+      "category": "纳指",
+      "symbol": "513100.SH",
+      "name": "国泰纳斯达克100ETF",
+      "listingDate": "2013-05-15",
+      "listingSource": "https://www.gtfund.com/contents/2013/5/14-1ee92bc6e3b147699a40d612256a4873.html",
+      "sourceType": "ISSUER_LISTING_ANNOUNCEMENT_SUMMARY",
+      "evidenceReadMode": "WEB_PAGE_TEXT",
+      "rawDocumentSaved": false
+    },
+    {
+      "category": "德国",
+      "symbol": "513030.SH",
+      "name": "华安德国DAX ETF",
+      "listingDate": "2014-09-05",
+      "listingSource": "https://wap.huaan.com.cn/news/2014-09-05/179566_1.shtml",
+      "sourceType": "ISSUER_NOTICE",
+      "evidenceReadMode": "WEB_PAGE_TEXT",
+      "rawDocumentSaved": false
+    },
+    {
+      "category": "日经",
+      "symbol": "513520.SH",
+      "name": "华夏野村日经225ETF",
+      "listingDate": "2019-06-25",
+      "listingSource": "https://www.sse.com.cn/disclosure/fund/announcement/c/new/2023-08-30/513520_20230830_5ZWF.pdf",
+      "sourceType": "ISSUER_REPORT_ON_EXCHANGE",
+      "evidenceReadMode": "SEARCH_EXCERPT",
+      "rawDocumentSaved": false
+    }
+  ],
+  "knownCorporateActions": [
+    {
+      "symbol": "513100.SH",
+      "type": "SPLIT",
+      "recordDate": "2022-01-12",
+      "effectiveDate": "2022-01-13",
+      "newSharesPerOldShare": 5,
+      "suspendedDates": ["2022-01-13"],
+      "resumptionDate": "2022-01-14",
+      "announcementSource": "https://static.cninfo.com.cn/finalpage/2022-01-07/1212113731.PDF",
+      "resultSource": "https://epaper.cs.com.cn/zgzqb/html/2022-01/14/nw.D110000zgzqb_20220114_7-B019.htm",
+      "evidenceReadMode": "WEB_PAGE_TEXT",
+      "rawDocumentSaved": false
+    }
+  ],
+  "corporateActionInventoryComplete": false,
+  "historicalBarsAcquired": false,
+  "requiredData": [
+    "逐只实际人民币场内未复权OHLC、成交量和真实行情时点，保留原始响应与SHA256",
+    "分红除权日、权益登记日、到账日、拆分比例及各自公告时间；不能混用复权价格和再次记分红",
+    "中国交易所日历与逐只停复牌状态；停牌不成交，停牌估值与信号处理另定，不静默求交集或填零收益",
+    "真实券商佣金及最低收费、交易单位、交易限制，价差及滑点敏感性假设须单列",
+    "跨境ETF基金净值和溢价参考值须记录真实可得时间；未知溢价不填零，不把后发布净值用于当时决策"
+  ],
+  "comparisonWarmup": {
+    "latestCandidateListing": "2019-12-05",
+    "originalReportedStart": "2020-02-12",
+    "maxBaselineRequirement": "12个月月频动量",
+    "commonStartDate": null,
+    "policy": "同池比较统一在所有资产及最长基准窗口具备完整可用历史后的下一可交易时点开始；按实际数据计算，不用日历天猜交易日。原帖起点的短窗复现若后来可做，须另报，不与更晚起点的基准直接比收益。"
+  },
+  "admissionStatus": "NOT_ADMITTED",
+  "automaticTradingEligible": false
+}
