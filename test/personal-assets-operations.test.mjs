@@ -7,6 +7,7 @@ import { operationsHtml } from "../src/personal-assets-html.mjs";
 const now = new Date("2026-10-25T13:30:00Z");
 const stateDir = "/state";
 const renewalPath = "/renewal/public-status.json";
+const macroAssets = ["^TNX", "CL=F", "BZ=F"].map(symbol => ({ symbol, asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" }));
 const unix = (iso) => `@${Date.parse(iso) / 1000}`;
 const textTime = (iso) => { const date = new Date(iso); return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][date.getUTCDay()]} ${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`; };
 
@@ -30,7 +31,7 @@ function fakeFiles(extra = {}) {
   const files = {
     [renewalPath]: { schemaVersion: 1, strategyId: "weekly-etf-dual-momentum-defense", checkedAt: "2026-10-25T13:29:02.000Z", authorizationAllowed: true, entryControlsOpen: true, leaseExpiresAt: "2026-10-29T02:36:49.374Z", hardDeadline: "2026-11-21T04:00:49.002Z", autoRenewalState: "ACTIVE", reason: "VALID", generation: 0 },
     [join(stateDir, "market-overview/state.json")]: { lastRunAt: "2026-10-25T13:29:00Z" },
-    [join(stateDir, "market-overview/latest.json")]: { assets: [{ symbol: "SPY", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" }] },
+    [join(stateDir, "market-overview/latest.json")]: { macroAssets, assets: [{ symbol: "SPY", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" }] },
     [join(stateDir, "btc-radar/state.json")]: { lastRunAt: "2026-10-25T12:43:01.158Z" },
     [join(stateDir, "crypto/state.json")]: { lastRunAt: "2026-10-25T00:00:02.000Z" },
     [join(stateDir, "trade-reviews/premarket/2026-10-22.json")]: { tradingDate: "2026-10-22" },
@@ -228,7 +229,7 @@ test("current issues surface failed auth and stale collection first", async () =
 test("successful collectors never hide missing or stale valuation and market inputs", async () => {
   const result = await overview({}, {
     [join(stateDir, "market-overview/state.json")]: { lastRunAt: "2026-10-25T13:29:00Z" },
-    [join(stateDir, "market-overview/latest.json")]: { generatedAt: "2026-10-25T13:29:00Z", assets: [
+    [join(stateDir, "market-overview/latest.json")]: { generatedAt: "2026-10-25T13:29:00Z", macroAssets, assets: [
       { symbol: "SPY", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" },
       { symbol: "BTC-USD", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-23T20:00:00Z", status: "CACHED" }] },
     [join(stateDir, "personal-assets-sync.json")]: { providers: {
@@ -258,7 +259,7 @@ test("stored source failures and overdue enabled accounts survive a more recent 
 
 test("bad quote dates never break the issues panel or conceal the next quote", async () => {
   const result = await overview({}, {
-    [join(stateDir, "market-overview/latest.json")]: { assets: [
+    [join(stateDir, "market-overview/latest.json")]: { macroAssets, assets: [
       { symbol: "BAD", asOf: "not-a-date", status: "FAILED" },
       { symbol: "BTC-USD", asOf: "2026-10-25T11:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" }
     ] }
@@ -266,6 +267,21 @@ test("bad quote dates never break the issues panel or conceal the next quote", a
   assert.match(operationsHtml(result), /BAD 行情输入[\s\S]*BTC-USD 行情输入/);
   assert.equal(result.dataGaps[0].dataAsOf, null);
   assert.equal(row(result, "binance-agentic-market-overview").status, "stale");
+});
+
+test("successful market collections still report failed and missing macro quotes", async () => {
+  const latest = join(stateDir, "market-overview/latest.json");
+  const assets = [{ ...macroAssets[0], symbol: "SPY", asOf: "2026-10-25T13:28:00Z" }];
+  const result = await overview({}, { [latest]: { assets, macroAssets: [macroAssets[0], { symbol: "CL=F", status: "FAILED" }] } });
+  const market = row(result, "binance-agentic-market-overview");
+  assert.deepEqual(result.dataGaps.map(gap => gap.label), ["CL=F 行情输入", "BZ=F 行情输入"]);
+  assert.equal(market.status, "stale");
+  assert.equal(market.dataAsOf, macroAssets[0].asOf);
+  const html = operationsHtml(result);
+  assert.match(html, /CL=F 行情输入/);
+  assert.match(html, /BZ=F 行情输入/);
+  const legacy = await overview({}, { [latest]: { assets } });
+  assert.deepEqual(legacy.dataGaps.map(gap => gap.label), ["^TNX 行情输入", "CL=F 行情输入", "BZ=F 行情输入"]);
 });
 
 test("market task keeps the collector clock separate from quotes and reports gaps", async () => {
@@ -287,7 +303,7 @@ test("market task keeps the collector clock separate from quotes and reports gap
 
 test("malformed or future quote rows remain visible gaps and cannot hide later inputs", async () => {
   const result = await overview({}, {
-    [join(stateDir, "market-overview/latest.json")]: { assets: [null,
+    [join(stateDir, "market-overview/latest.json")]: { macroAssets, assets: [null,
       { symbol: "FUTURE", asOf: "2026-10-26T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" },
       { symbol: "BTC-USD", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-25T13:29:00Z", status: "OK" },
       { symbol: "STALE", asOf: "2026-10-23T20:00:00Z", fetchedAt: "2026-10-23T20:00:00Z", status: "CACHED" }] }

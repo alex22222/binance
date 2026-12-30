@@ -9,7 +9,7 @@ import { readPersonalAssets, savePersonalAssets, createPersonalAssetsSnapshot, r
 import { valuePersonalAssetState } from "./personal-assets-fx.mjs";
 import { readAssetSyncStatus, performAssetSyncAction, completeFutuAuthorization } from "./personal-assets-sync.mjs";
 import { loadCryptoWatch } from "./crypto-watch.mjs";
-import { loadMarketOverview } from "./market-overview.mjs";
+import { MACRO_ASSETS, loadMarketOverview } from "./market-overview.mjs";
 import { loadLandingReports, marketOverviewHtml } from "./market-overview-html.mjs";
 import { loadBtcRadarView } from "./btc-radar.mjs";
 import { digitalCurrencyHtml } from "./digital-currency-html.mjs";
@@ -313,7 +313,11 @@ export async function readOperationsOverview({ stateDir, now = new Date(), syste
   let marketInputs = null;
   try {
     const report = JSON.parse(await readText(join(stateDir, "market-overview/latest.json"), "utf8"));
-    marketInputs = Array.isArray(report.assets) ? report.assets : null;
+    marketInputs = Array.isArray(report.assets) ? [...report.assets] : null;
+    if (marketInputs?.length) {
+      const macro = Array.isArray(report.macroAssets) ? report.macroAssets : [];
+      for (const { symbol } of MACRO_ASSETS) marketInputs.push(macro.find(row => row?.symbol === symbol) || { symbol });
+    }
     if (marketInputs) for (const asset of marketInputs) {
       const age = nowMs - Date.parse(observed(asset?.fetchedAt)), quoteTime = Date.parse(observed(asset?.asOf));
       // Match the market reader: 45-minute collection/BTC freshness, five
