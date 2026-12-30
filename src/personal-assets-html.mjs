@@ -191,7 +191,11 @@ const OPERATION_STATUS = {
   ok: ["正常", "ok"], running: ["运行中", "info"], failed: ["失败", "bad"], stale: ["数据滞后", "warn"], attention: ["需关注", "warn"],
   never: ["尚未运行", "muted"], finished: ["已结束", "muted"], missing: ["未安装", "bad"], unknown: ["未核实", "muted"]
 };
-const beijingTime = (iso) => iso ? new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso)).replace(/\//g, "-") : "—";
+const beijingTime = (iso) => {
+  const date = iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).format(date).replace(/\//g, "-");
+};
 function ageText(iso, nowMs) {
   const diff = nowMs - Date.parse(iso);
   if (!Number.isFinite(diff)) return "";

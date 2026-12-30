@@ -130,7 +130,18 @@ test("an unreadable systemd is reported instead of inventing run results", async
   assert.match(result.systemdError, /systemd/);
   assert.equal(result.tasks.length, 18);
   assert.ok(result.tasks.every((task) => task.startedAt === null && task.nextRunAt === null));
-  assert.ok(result.tasks.every((task) => task.status === "missing"));
+  assert.ok(result.tasks.every((task) => task.status === "unknown"));
+  assert.equal(result.counts.missing, 0);
+  assert.equal(result.counts.unknown, 18);
+  const halted = await overview({ fail: true }, {
+    [renewalPath]: { schemaVersion: 1, strategyId: "weekly-etf-dual-momentum-defense", checkedAt: "2026-10-25T13:29:02.000Z", authorizationAllowed: false, entryControlsOpen: false, leaseExpiresAt: "2026-10-29T02:36:49.374Z", hardDeadline: "2026-11-21T04:00:49.002Z", autoRenewalState: "HALTED", reason: "STRATEGY_CONTROL_CHANGED", generation: 0 }
+  });
+  assert.equal(row(halted, "binance-agentic-authorization").status, "attention");
+  assert.equal(halted.tasks.filter((task) => task.status === "unknown").length, 17);
+  assert.equal(halted.counts.missing, 0);
+  const html = operationsHtml(halted);
+  assert.match(html, /<li data-status="attention">.*?交易授权续签/);
+  assert.doesNotMatch(html, /<(?:li|tr) data-status="missing"|当前问题 · 0/);
 });
 
 test("the page is server-rendered without script, escapes values and refreshes itself", async () => {
