@@ -52,8 +52,10 @@ export async function runNativeSlot({ manifest, phase, nowMs = Date.now(), colle
   try {
     const report = await collect(location, { slotAt: slot.at, local: true, feeEvidence: true });
     const raw = await readFile(resolve(location, "quote-report.json"), "utf8");
-    if (sha(JSON.stringify(JSON.parse(raw))) !== sha(JSON.stringify(report))) throw Error("Collector output differs from saved source");
-    const pairs = qualifyingRfqPairs(report, slot);
+    let saved;
+    try { saved = JSON.parse(raw); } catch (error) { if (error instanceof SyntaxError) throw Error("Collector output is not complete JSON"); throw error; }
+    if (!saved || typeof saved !== "object" || sha(JSON.stringify(saved)) !== sha(JSON.stringify(report))) throw Error("Collector output differs from saved source");
+    const pairs = qualifyingRfqPairs(saved, slot);
     receipt = { slot: slot.id, completedAt: new Date().toISOString(), status: pairs.length === 24 ? "COLLECTED_24" : "PARTIAL_OR_BLOCKED", qualifyingPairs: pairs.length, quoteReportHash: sha(raw), automaticTradingEligible: false };
     try { await verifyGas(location, { local: true }); }
     catch (error) { await writeFile(resolve(location, "gas-error.json"), JSON.stringify({ status: "UNKNOWN", error: error.message }), { flag: "wx", mode: 0o600 }); }
@@ -83,7 +85,10 @@ export async function finalizeNativeReport({ manifest, releaseDirectory, nowMs =
   for (const slot of RFQ_SCHEDULE) {
     const location = resolve(directory, "slots", slot.id), row = progress.slots.find(r => r.id === slot.id);
     if (!row.quoteReportHash || row.status === "INVALID_RECEIPT") continue;
-    const report = await json(resolve(location, "quote-report.json"));
+    let report;
+    try { report = await json(resolve(location, "quote-report.json")); }
+    catch (error) { if (error instanceof SyntaxError) continue; throw error; }
+    if (!report || typeof report !== "object") continue;
     const receipt = await json(resolve(location, "receipt.json")).catch(e => { if (e.code === "ENOENT") return null; throw e; });
     if (receipt?.quoteReportHash !== row.quoteReportHash) continue;
     for (const pair of qualifyingRfqPairs(report, slot)) {

@@ -152,6 +152,23 @@ test("a saved quote report without a receipt is sealed once and is not collected
   } finally { await rm(directory, { recursive: true }); }
 });
 
+test("a truncated quote report is not credited and does not crash status or sealing", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scheduled-rfq-")), slot = RFQ_SCHEDULE[0];
+  try {
+    const location = join(directory, "slots", slot.id);
+    await mkdir(location, { recursive: true });
+    await writeFile(join(location, "quote-report.json"), "{\"pairedQuotes\":[");
+    const sealed = await sealSavedRfqReceipt(location, slot);
+    assert.equal(sealed.created, true);
+    assert.equal(sealed.receipt.status, "PARTIAL_OR_BLOCKED");
+    assert.equal(sealed.receipt.qualifyingPairs, 0);
+    const progress = await summarizeScheduledRfq(directory);
+    assert.equal(progress.qualifyingPairs, 0);
+    assert.equal(progress.slots[0].qualifyingPairs, 0);
+    assert.equal(progress.automaticTradingEligible, false);
+  } finally { await rm(directory, { recursive: true }); }
+});
+
 test("an offhours response is never credited to a scheduled regular slot", () => {
   const slot = RFQ_SCHEDULE[0], report = savedQuoteReport(slot);
   report.pairedQuotes[0].regularSessionEligible = false;

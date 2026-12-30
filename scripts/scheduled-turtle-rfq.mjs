@@ -74,6 +74,15 @@ export function qualifyingRfqPairs(report, slot) {
 }
 
 async function json(path) { return JSON.parse(await readFile(path, "utf8")); }
+function parseSavedReport(raw) {
+  try {
+    const report = JSON.parse(raw);
+    return report && typeof report === "object" ? report : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
 async function readReceipt(path) {
   try { return await json(path); }
   catch (error) {
@@ -101,7 +110,7 @@ export async function summarizeScheduledRfq(directory, nowMs = Date.now()) {
     let raw;
     try { raw = await readFile(resolve(location, "quote-report.json"), "utf8"); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
-    const report = raw ? JSON.parse(raw) : null;
+    const report = raw ? parseSavedReport(raw) : null;
     const valid = report && receipt?.quoteReportHash === sha(raw) ? qualifyingRfqPairs(report, slot) : [];
     rows.push({ ...slot, status: receipt?.status ?? (nowMs >= Date.parse(slot.at) + RFQ_LAUNCH_WINDOW_MS ? "MISSED_WINDOW" : "PENDING"), qualifyingPairs: valid.length,
       missing: symbols.flatMap(symbol => amounts.map(amount => ({ symbol, amount }))).filter(target => !valid.some(p => p.symbol === target.symbol && canonical(p.amount) === target.amount)), quoteReportHash: raw ? sha(raw) : null });
@@ -122,7 +131,8 @@ export async function sealSavedRfqReceipt(location, slot) {
   let raw;
   try { raw = await readFile(resolve(location, "quote-report.json"), "utf8"); }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  const pairs = qualifyingRfqPairs(JSON.parse(raw), slot);
+  const report = parseSavedReport(raw);
+  const pairs = report ? qualifyingRfqPairs(report, slot) : [];
   const receipt = { slot: slot.id, completedAt: new Date().toISOString(), status: pairs.length === 24 ? "COLLECTED_24" : "PARTIAL_OR_BLOCKED", qualifyingPairs: pairs.length, quoteReportHash: sha(raw), sealedFromSavedReport: true, automaticTradingEligible: false };
   try { await atomicRfqJson(receiptPath, receipt); }
   catch (error) { if (error.code !== "EEXIST") throw error; return { receipt: await readReceipt(receiptPath), created: false }; }
@@ -158,7 +168,8 @@ export async function runScheduledRfq({ directory, releaseDirectory, phase, nowM
     let receipt;
     try {
       const report = await collect(location, { slotAt: slot.at }), raw = await readFile(resolve(location, "quote-report.json"), "utf8");
-      const pairs = qualifyingRfqPairs(report, slot);
+      const saved = parseSavedReport(raw);
+      const pairs = saved ? qualifyingRfqPairs(saved, slot) : [];
       receipt = { slot: slot.id, completedAt: new Date().toISOString(), status: pairs.length === 24 ? "COLLECTED_24" : "PARTIAL_OR_BLOCKED", qualifyingPairs: pairs.length, quoteReportHash: sha(raw), automaticTradingEligible: false };
     } catch (error) { receipt = { slot: slot.id, completedAt: new Date().toISOString(), status: "FAILED_WITHOUT_BACKFILL", error: error.message, automaticTradingEligible: false }; }
     await atomicRfqJson(resolve(location, "receipt.json"), receipt);
