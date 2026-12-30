@@ -1,11 +1,14 @@
 import { SITE_CSS } from "./site-shell.mjs";
+import { safeDashboardReturn } from "./dashboard-navigation.mjs";
 
-export function dashboardLoginHtml({ invalid = false, limited = false, theme = "light" } = {}) {
+export function dashboardLoginHtml({ invalid = false, limited = false, theme = "light", next = "/" } = {}) {
   const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
+  const target = safeDashboardReturn(next).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
   return `<!doctype html>
 <html lang="zh-CN"${themeAttr}>
 <head>
   <meta charset="utf-8">
+  <meta name="referrer" content="same-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -36,9 +39,10 @@ export function dashboardLoginHtml({ invalid = false, limited = false, theme = "
     ${limited ? '<div class="error" role="alert">登录失败次数过多，请 15 分钟后再试</div>' : ""}
     ${invalid ? '<div class="error" role="alert">用户名或密码错误</div>' : ""}
     <form method="post" action="/login">
+      <input type="hidden" name="next" value="${target}">
       <label>用户名<input name="username" autocomplete="username" required></label>
       <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
-      <label class="remember"><input name="remember" type="checkbox" value="1" checked>在这台设备上保持登录 30 天</label>
+      <label class="remember"><input name="remember" type="checkbox" value="1">在这台设备上保持登录 30 天</label>
       <button type="submit">登录并打开 Dashboard</button>
     </form>
   </main>

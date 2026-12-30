@@ -42,7 +42,7 @@ test("crypto reports use Dashboard authentication and read-only routes without c
   }
   assert.equal(ready, true, stderr);
   for (const path of ["/crypto", "/crypto/", "/api/crypto"]) {
-    assert.equal((await fetch(origin + path, { redirect: "manual" })).status, 401, path);
+    assert.equal((await fetch(origin + path, { redirect: "manual" })).status, path.startsWith("/api/") ? 401 : 303, path);
     const response = await fetch(origin + path, { headers });
     assert.equal(response.status, 200, path);
     assert.equal(response.headers.get("cache-control"), "no-store", path);
@@ -74,7 +74,7 @@ test("crypto reports use Dashboard authentication and read-only routes without c
   assert.equal(combined.radar.status, "MISSING");
   assert.equal((await fetch(`${origin}/api/digital-currency`, { headers, method: "POST" })).status, 405);
   for (const path of ["/agentic-wallet/okx", "/api/agentic-wallet/okx"]) {
-    assert.equal((await fetch(origin + path, { redirect: "manual" })).status, 401);
+    assert.equal((await fetch(origin + path, { redirect: "manual" })).status, path.startsWith("/api/") ? 401 : 303);
     const view = await fetch(origin + path, { headers });
     assert.equal(view.status, 200);
     assert.equal(view.headers.get("cache-control"), "no-store");

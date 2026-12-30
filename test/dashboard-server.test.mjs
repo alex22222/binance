@@ -372,28 +372,28 @@ test("dashboard protects public access with basic auth and an exact HTTPS origin
 
     const dashboardEntry = await fetch(`${origin}/dashboard`, { redirect: "manual" });
     assert.equal(dashboardEntry.status, 303);
-    assert.equal(dashboardEntry.headers.get("location"), "/login");
+    assert.equal(dashboardEntry.headers.get("location"), "/login?next=%2Fdashboard");
 
     const managerEntry = await fetch(`${origin}/fund-manager?date=2026-09-13&edition=preview`, { redirect: "manual" });
     assert.equal(managerEntry.status, 303);
-    assert.equal(managerEntry.headers.get("location"), "/login");
+    assert.equal(managerEntry.headers.get("location"), "/login?next=%2Ffund-manager%3Fdate%3D2026-09-13%26edition%3Dpreview");
 
     const radarEntry = await fetch(`${origin}/btc-radar`, { redirect: "manual" });
     assert.equal(radarEntry.status, 303);
-    assert.equal(radarEntry.headers.get("location"), "/login");
+    assert.equal(radarEntry.headers.get("location"), "/login?next=%2Fbtc-radar");
     assert.equal((await fetch(`${origin}/api/btc-radar`)).status, 401);
     assert.equal((await fetch(`${origin}/api/btc-radar/settings`, { method: "POST", body: "{}" })).status, 401);
 
     const weeklyEntry = await fetch(`${origin}/weekly-strategy`, { redirect: "manual" });
     assert.equal(weeklyEntry.status, 303);
-    assert.equal(weeklyEntry.headers.get("location"), "/login");
+    assert.equal(weeklyEntry.headers.get("location"), "/login?next=%2Fweekly-strategy");
     assert.equal((await fetch(`${origin}/api/weekly-strategy`)).status, 401);
     assert.equal((await fetch(`${origin}/api/strategy-research`)).status, 401);
     assert.equal((await fetch(`${origin}/api/strategy-research`, { headers: { Authorization: authorization } })).status, 200);
 
     const deskEntry = await fetch(`${origin}/crypto/desk?shift=2026-11-12T09:00`, { redirect: "manual" });
     assert.equal(deskEntry.status, 303);
-    assert.equal(deskEntry.headers.get("location"), "/login");
+    assert.equal(deskEntry.headers.get("location"), "/login?next=%2Fcrypto%2Fdesk%3Fshift%3D2026-11-12T09%3A00");
     assert.equal((await fetch(`${origin}/api/crypto/desk`)).status, 401);
     const deskPage = await fetch(`${origin}/crypto/desk?shift=2026-11-12T09:00`, { headers: { Authorization: authorization } });
     assert.equal(deskPage.status, 200);
@@ -407,7 +407,7 @@ test("dashboard protects public access with basic auth and an exact HTTPS origin
 
     const reviewEntry = await fetch(`${origin}/reviews?period=7d`, { redirect: "manual" });
     assert.equal(reviewEntry.status, 303);
-    assert.equal(reviewEntry.headers.get("location"), "/login");
+    assert.equal(reviewEntry.headers.get("location"), "/login?next=%2Freviews%3Fperiod%3D7d");
     assert.equal((await fetch(`${origin}/api/review`)).status, 401);
     const reviewPage = await fetch(`${origin}/reviews?period=all`, { headers: { Authorization: authorization } });
     assert.equal(reviewPage.status, 200);
@@ -424,7 +424,7 @@ test("dashboard protects public access with basic auth and an exact HTTPS origin
     assert.equal(loginPage.status, 200);
     const loginHtml = await loginPage.text();
     assert.match(loginHtml, /登录 Dashboard/);
-    assert.match(loginHtml, /<input name="remember" type="checkbox" value="1" checked>在这台设备上保持登录 30 天/);
+    assert.match(loginHtml, /<input name="remember" type="checkbox" value="1">在这台设备上保持登录 30 天/);
 
     const invalidLogin = await fetch(`${origin}/login`, {
       method: "POST",
