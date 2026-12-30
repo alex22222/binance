@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyPortfolio, savePersonalAssets } from "../src/personal-assets.mjs";
+import { createHash } from "node:crypto";
+import { emptyPortfolio, readPersonalAssets, savePersonalAssets } from "../src/personal-assets.mjs";
 import { disableAssetFund, runAssetFundCycle } from "../src/personal-assets-funds.mjs";
 
 process.env.PERSONAL_ASSETS_FX_DISABLED = "1";
@@ -70,6 +71,33 @@ test("disabling a quote also pauses its dependent PnL estimate while retaining h
     assert.deepEqual(JSON.parse(await readFile(path, "utf8")), config);
     assert.deepEqual(await readFile(join(stateDir, "personal-assets.json")), ledger);
   }
+});
+
+test("a cycle pause after a holding change also disables dependent PnL estimates", async t => {
+  const stateDir = await mkdtemp(join(tmpdir(), "assets-pause-estimate-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  const portfolio = emptyPortfolio();
+  portfolio.accounts[0].basis = "holdings";
+  portfolio.entries = [{ id: "fund-one", accountId: portfolio.accounts[0].id, kind: "holding", name: "Synthetic fund", category: "货币基金", currency: "USD", amount: 30.25, asOf: "2026-10-23", source: "api" }];
+  const saved = await savePersonalAssets({ stateDir, portfolio, revision: 0 });
+  const current = await readPersonalAssets({ stateDir });
+  const fingerprint = createHash("sha256").update(JSON.stringify({ entry: current.portfolio.entries[0], account: current.portfolio.accounts[0] })).digest("hex");
+  const position = { entryId: "fund-one", isin: "HK0000857299", quantity: "2.5", confirmedOn: "2026-10-24" };
+  const config = { schemaVersion: 1, bindings: [{ ...position, accountId: current.portfolio.accounts[0].id, enabled: true, fingerprint }],
+    stockPnlEstimates: [
+      { accountId: current.portfolio.accounts[0].id, enabled: true, positions: [position], costBasisAmount: 600, confirmedOn: position.confirmedOn, fingerprint: "2".repeat(64) }
+    ] };
+  const path = join(stateDir, "personal-assets-funds.json");
+  await writeFile(path, JSON.stringify(config), { mode: 0o600 });
+  current.portfolio.entries[0] = { ...current.portfolio.entries[0], amount: 31 };
+  await savePersonalAssets({ stateDir, portfolio: current.portfolio, revision: saved.revision });
+  let requests = 0;
+  const result = await runAssetFundCycle({ stateDir, now: new Date("2026-12-21T23:00:00Z"), fetchImpl: async () => { requests++; throw new Error("must not fetch"); } });
+  const stored = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(requests, 0);
+  assert.equal(result.failed, 1);
+  assert.equal(stored.bindings[0].enabled, false);
+  assert.equal(stored.stockPnlEstimates[0].enabled, false);
 });
 
 test("the next due cycle makes no quote request for the formally disabled legacy binding", async t => {
