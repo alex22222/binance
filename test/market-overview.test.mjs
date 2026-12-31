@@ -27,24 +27,72 @@ function responses(overrides = {}) {
   let active = 0, maximum = 0;
   const fetchImpl = async (href, options) => {
     assert.equal(options.method, "GET");
-    assert.equal(new URL(href).origin, "https://query1.finance.yahoo.com");
-    const symbol = decodeURIComponent(new URL(href).pathname.split("/").at(-1));
-    const asset = [...ASSETS, ...MACRO_ASSETS].find(row => row.symbol === symbol);
-    assert.ok(asset, "only the fixed universe is queried");
-    const interval = new URL(href).searchParams.get("interval");
-    assert.ok(["1d", "1h"].includes(interval));
+    const parsed = new URL(href);
     active += 1; maximum = Math.max(maximum, active);
     await new Promise(resolve => setTimeout(resolve, 1));
     active -= 1;
-    if (interval === "1h") {
-      const hourly = overrides[`${symbol}#1h`];
-      if (hourly === undefined || hourly === "FAIL") throw new Error("offline");
-      const payload = typeof hourly === "function" ? hourly(asset) : hourly;
+    if (["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"].includes(parsed.origin)) {
+      const symbol = decodeURIComponent(parsed.pathname.split("/").at(-1));
+      const asset = [...ASSETS, ...MACRO_ASSETS].find(row => row.symbol === symbol);
+      assert.ok(asset, "only the fixed universe is queried");
+      const interval = parsed.searchParams.get("interval");
+      assert.ok(["1d", "1h"].includes(interval));
+      if (interval === "1h") {
+        const hourly = overrides[`${symbol}#1h`];
+        if (hourly === undefined || hourly === "FAIL") throw new Error("offline");
+        const payload = typeof hourly === "function" ? hourly(asset) : hourly;
+        return new Response(JSON.stringify(payload));
+      }
+      if (overrides[symbol] === "FAIL" || (parsed.hostname === "query1.finance.yahoo.com" && overrides[`${symbol}#query1`] === "FAIL")) {
+        if (parsed.hostname === "query1.finance.yahoo.com" && overrides[`${symbol}#query1`] === "FAIL" && overrides[symbol] !== "FAIL") {
+          return new Response("blocked", { status: 403 });
+        }
+        throw new Error("offline");
+      }
+      const payload = typeof overrides[symbol] === "function" ? overrides[symbol](chart(asset), asset) : overrides[symbol] || chart(asset);
       return new Response(JSON.stringify(payload));
     }
-    if (overrides[symbol] === "FAIL") throw new Error("offline");
-    const payload = typeof overrides[symbol] === "function" ? overrides[symbol](chart(asset), asset) : overrides[symbol] || chart(asset);
-    return new Response(JSON.stringify(payload));
+    if (parsed.href === "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=86400") {
+      if (overrides["BTC-USD#fallback"] !== "OK") throw new Error("offline");
+      const candles = Array.from({ length: 40 }, (_, index) => {
+        const time = Date.parse("2026-11-08T00:00:00Z") / 1000 - (39 - index) * 86_400;
+        return [time, 90, 110, 100, 100 + index, 1];
+      });
+      return new Response(JSON.stringify(candles));
+    }
+    if (parsed.href === "https://api.exchange.coinbase.com/products/BTC-USD/ticker") {
+      if (overrides["BTC-USD#fallback"] !== "OK") throw new Error("offline");
+      return new Response(JSON.stringify({ price: "139", time: new Date(NOW).toISOString() }));
+    }
+    if (parsed.href === "https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv") {
+      if (overrides["^VIX#fallback"] !== "OK") throw new Error("offline");
+      const rows = ["DATE,OPEN,HIGH,LOW,CLOSE"];
+      for (let index = 0; index < 40; index += 1) {
+        const date = new Date(Date.parse("2026-11-06T00:00:00Z") - (39 - index) * 86_400_000);
+        rows.push(`${date.getUTCMonth() + 1}/${date.getUTCDate()}/${date.getUTCFullYear()},15,16,14,${15 + index / 10}`);
+      }
+      return new Response(rows.join("\n"));
+    }
+    if (parsed.origin === "https://home.treasury.gov") {
+      if (overrides["^TNX#fallback"] !== "OK") throw new Error("offline");
+      const rows = ['Date,"10 Yr"'];
+      for (let index = 0; index < 40; index += 1) {
+        const date = new Date(Date.parse("2026-11-06T00:00:00Z") - (39 - index) * 86_400_000);
+        rows.push(`${date.getUTCMonth() + 1}/${date.getUTCDate()}/${date.getUTCFullYear()},${(4 + index / 100).toFixed(2)}`);
+      }
+      return new Response(rows.join("\n"));
+    }
+    if (parsed.hostname === "api.nasdaq.com") {
+      const symbol = decodeURIComponent(parsed.pathname.split("/")[3] || "");
+      if (overrides[`${symbol}#fallback`] !== "OK") throw new Error("offline");
+      const rows = [];
+      for (let index = 0; index < 40; index += 1) {
+        const date = new Date(Date.parse("2026-11-06T00:00:00Z") - index * 86_400_000);
+        rows.push({ date: `${date.getUTCMonth() + 1}/${date.getUTCDate()}/${date.getUTCFullYear()}`, close: String(139 - index) });
+      }
+      return new Response(JSON.stringify({ data: { tradesTable: { rows } } }));
+    }
+    throw new Error(`unexpected url ${href}`);
   };
   fetchImpl.maximum = () => maximum;
   return fetchImpl;
@@ -339,6 +387,50 @@ test("an unpublished completed daily close is repaired from the same-session quo
   assert.equal(btc.history.find(bar => bar.time.startsWith("2026-11-07")).close, 358.25);
   assert.equal(btc.status, "OK");
   assert.match(btc.sourceNote, /回补/);
+});
+
+test("Yahoo query2 and independent free sources can replace a blocked primary feed", async () => {
+  const query2 = await collectMarketOverview({ now: NOW, fetchImpl: responses({ "SPY#query1": "FAIL" }) });
+  assert.equal(query2.assets[0].status, "OK");
+  assert.equal(query2.assets[0].price, 359);
+
+  const fallback = await collectMarketOverview({ now: NOW, fetchImpl: responses({
+    "BTC-USD": "FAIL", "BTC-USD#fallback": "OK",
+    "^VIX": "FAIL", "^VIX#fallback": "OK",
+    "^TNX": "FAIL", "^TNX#fallback": "OK"
+  }) });
+  const btc = fallback.assets.find(row => row.symbol === "BTC-USD");
+  const vix = fallback.assets.find(row => row.symbol === "^VIX");
+  const yieldRow = fallback.macroAssets.find(row => row.symbol === "^TNX");
+  assert.equal(btc.status, "OK");
+  assert.equal(btc.price, 139);
+  assert.match(btc.sourceUrl, /coinbase/);
+  assert.match(btc.sourceNote, /Coinbase/);
+  assert.equal(vix.status, "OK");
+  assert.equal(vix.price, 18.9);
+  assert.match(vix.sourceUrl, /cboe/);
+  assert.equal(yieldRow.status, "OK");
+  assert.equal(yieldRow.price, 4.39);
+  assert.match(yieldRow.sourceNote, /财政部/);
+  const cached = await collectMarketOverview({ now: NOW + 900_000, previous: fallback, fetchImpl: responses({
+    "BTC-USD": "FAIL", "^VIX": "FAIL", "^TNX": "FAIL"
+  }) });
+  assert.equal(cached.assets.find(row => row.symbol === "BTC-USD").status, "CACHED");
+  assert.equal(cached.assets.find(row => row.symbol === "BTC-USD").sourceUrl, btc.sourceUrl);
+
+  const etf = await collectMarketOverview({ now: NOW, fetchImpl: responses({ SPY: "FAIL", "SPY#fallback": "OK" }) });
+  assert.equal(etf.assets[0].status, "OK");
+  assert.equal(etf.assets[0].price, 139);
+  assert.match(etf.assets[0].sourceUrl, /nasdaq/);
+  assert.match(etf.assets[0].sourceNote, /Nasdaq/);
+
+  const repairedByFallback = await collectMarketOverview({ now: NOW, fetchImpl: responses({
+    "BTC-USD": body => { body.chart.result[0].indicators.quote[0].close[258] = null; return body; },
+    "BTC-USD#fallback": "OK"
+  }) });
+  const repairedBtc = repairedByFallback.assets.find(row => row.symbol === "BTC-USD");
+  assert.equal(repairedBtc.status, "OK");
+  assert.match(repairedBtc.sourceUrl, /coinbase/);
 });
 
 test("holiday nulls stay unrepaired and delayed futures quotes remain usable within two hours", async () => {

@@ -25,8 +25,21 @@ const clock = now => {
 const positive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
 const timestamp = value => Number.isSafeInteger(value) && value >= 946_684_800;
 const isoTime = value => typeof value === "string" && Number.isFinite(Date.parse(value));
+const YAHOO_HOSTS = Object.freeze(["query1.finance.yahoo.com", "query2.finance.yahoo.com"]);
 const sourceUrl = asset => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(asset.symbol)}?range=2y&interval=1d&events=div%2Csplits`;
 const hourlyUrl = (asset, startMs, endMs) => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(asset.symbol)}?period1=${Math.floor(startMs / 1000)}&period2=${Math.ceil(endMs / 1000)}&interval=1h`;
+const yahooUrl = (url, host) => { const parsed = new URL(url); parsed.hostname = host; return parsed.href; };
+const FALLBACK_URLS = Object.freeze({
+  "BTC-USD": "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=86400",
+  "^VIX": "https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv",
+  "^TNX": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv"
+});
+const treasuryUrl = year => `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${year}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${year}&page&_format=csv`;
+const nasdaqSourceUrl = asset => `https://api.nasdaq.com/api/quote/${encodeURIComponent(asset.symbol)}/historical?assetclass=etf`;
+const nasdaqHistoryUrl = (asset, from, to) => `${nasdaqSourceUrl(asset)}&fromdate=${from}&todate=${to}&limit=9999`;
+const COINBASE_TICKER_URL = "https://api.exchange.coinbase.com/products/BTC-USD/ticker";
+const fallbackSourceUrl = asset => FALLBACK_URLS[asset.symbol] || (!isFuture(asset) && asset.symbol !== "BTC-USD" && !isIndex(asset) ? nasdaqSourceUrl(asset) : null);
+const allowedSourceUrls = asset => new Set([sourceUrl(asset), fallbackSourceUrl(asset)].filter(Boolean));
 const assetZone = asset => asset.symbol === "BTC-USD" ? "UTC" : isIndex(asset) ? "America/Chicago" : "America/New_York";
 const isFuture = asset => ["CL=F", "BZ=F"].includes(asset.symbol);
 const isIndex = asset => ["^VIX", "^TNX"].includes(asset.symbol);
@@ -96,10 +109,10 @@ function emptyAsset(asset, error, attemptedAt) {
     lastAttemptAt: attemptedAt, intraday: false, sessionState: "UNKNOWN", missingHistoryCount: 0, stale: true };
 }
 
-async function fetchYahoo(url, fetchImpl) {
+async function fetchPublic(url, fetchImpl, accept = "application/json") {
   const response = await fetchImpl(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
-    headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0" } });
-  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`Yahoo 公共行情 HTTP ${response.status}`); }
+    headers: { Accept: accept, "User-Agent": "Mozilla/5.0" } });
+  if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`公共行情 HTTP ${response.status}`); }
   if (!response.body || Number(response.headers.get("content-length")) > MAX_BYTES) { await response.body?.cancel().catch(() => {}); throw new Error("行情响应为空或超过大小限制"); }
   const reader = response.body.getReader(), chunks = [];
   let size = 0;
@@ -111,8 +124,17 @@ async function fetchYahoo(url, fetchImpl) {
       if (size > MAX_BYTES) throw new Error("行情响应超过大小限制");
       chunks.push(Buffer.from(value));
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return Buffer.concat(chunks).toString("utf8");
   } finally { await reader.cancel().catch(() => {}); }
+}
+async function fetchYahooOnce(url, fetchImpl) { return JSON.parse(await fetchPublic(url, fetchImpl)); }
+async function fetchYahoo(url, fetchImpl) {
+  let lastError;
+  for (const host of YAHOO_HOSTS) {
+    try { return await fetchYahooOnce(yahooUrl(url, host), fetchImpl); }
+    catch (error) { lastError = error; }
+  }
+  throw lastError;
 }
 async function fetchChart(asset, fetchImpl) { return fetchYahoo(sourceUrl(asset), fetchImpl); }
 
@@ -169,7 +191,7 @@ function parseChart(body, asset, fetched) {
   return summarizeHistory(asset, history, { meta, zone, crypto, now, observed, fetched, weekendClose, tailRowsIgnored, period, filledCloses: 0 });
 }
 
-function summarizeHistory(asset, history, { meta, zone, crypto, now, observed, fetched, weekendClose, tailRowsIgnored, period, filledCloses }) {
+function summarizeHistory(asset, history, { meta, zone, crypto, now, observed, fetched, weekendClose, tailRowsIgnored, period, filledCloses, sourceUrl: reportedUrl, sourceNote: reportedNote }) {
   const latest = history.at(-1), lastTime = Date.parse(latest.time);
   const returnsSynchronized = localDate(observed, zone) === localDate(lastTime, zone);
   const intraday = crypto ? Math.floor(lastTime / DAY) * DAY + DAY > now
@@ -185,9 +207,9 @@ function summarizeHistory(asset, history, { meta, zone, crypto, now, observed, f
   };
   const yieldChanges = asset.symbol === "^TNX" ? Object.fromEntries([1, 5, 20].map(days => [`change${days}dBp`, change(days) === null ? null : (sessionHistory.at(-1).close - sessionHistory.at(-1 - days).close) * 100])) : {};
   return { ...asset, ...yieldChanges, price: meta.regularMarketPrice, change1d: change(1), change5d: change(5), change20d: change(20),
-    asOf: new Date(observed).toISOString(), fetchedAt: fetched.toISOString(), sourceUrl: sourceUrl(asset), status: !returnsSynchronized || recentMissing || sessionHistory.length < 21 ? "PARTIAL" : "OK",
+    asOf: new Date(observed).toISOString(), fetchedAt: fetched.toISOString(), sourceUrl: reportedUrl || sourceUrl(asset), status: !returnsSynchronized || recentMissing || sessionHistory.length < 21 ? "PARTIAL" : "OK",
     error: !returnsSynchronized ? "最新报价与日线交易日期不同步，当前收益强弱暂不计算；模型仅保留已确认收盘历史" : recentMissing ? "近期收益窗口存在缺失日线，受影响收益未计算" : sessionHistory.length < 21 ? "日线数量不足以计算 20 日收益" : null,
-    history, tailRowsIgnored, returnBasis: priceBasis(asset), sourceNote: sourceNote(asset) + (tailRowsIgnored ? " 接口末尾同交易日的盘中重复行不计为额外交易日；独立报价保留原时间。" : "") + (weekendClose ? " 周末休市，保留最近周五收盘时点；非实时成交报价。" : "") + (filledCloses ? " 未发布的已收盘日线已用同一来源的小时线或收盘报价回补。" : ""), returnsAsOf: latest.time, lastAttemptAt: fetched.toISOString(),
+    history, tailRowsIgnored, returnBasis: priceBasis(asset), sourceNote: (reportedNote || sourceNote(asset)) + (tailRowsIgnored ? " 接口末尾同交易日的盘中重复行不计为额外交易日；独立报价保留原时间。" : "") + (weekendClose ? " 周末休市，保留最近周五收盘时点；非实时成交报价。" : "") + (filledCloses ? " 未发布的已收盘日线已用同一来源的小时线或收盘报价回补。" : ""), returnsAsOf: latest.time, lastAttemptAt: fetched.toISOString(),
     intraday: weekendClose ? false : intraday, sessionState: weekendClose ? "CLOSED" : session(meta, now, crypto), missingHistoryCount, returnsSynchronized, stale: false };
 }
 
@@ -275,10 +297,105 @@ async function repairUnpublishedCloses(parsed, body, asset, fetchImpl, fetched) 
   return filledCloses ? summarizeHistory(asset, history, { ...ctx, filledCloses }) : parsed;
 }
 
+function parseUsDate(value) {
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(value || "").trim());
+  if (!match) return null;
+  const stamp = Date.UTC(Number(match[3]), Number(match[1]) - 1, Number(match[2]));
+  return Number.isFinite(stamp) ? stamp : null;
+}
+
+function fallbackHistory(rows, now) {
+  const history = [];
+  let previous = -Infinity;
+  for (const row of rows) {
+    if (!Number.isFinite(row.time) || row.time <= previous || row.time > now + 300_000 || !positive(row.close)) throw new Error("备用行情日线无效");
+    previous = row.time;
+    history.push({ time: new Date(row.time).toISOString(), close: row.close });
+  }
+  if (history.length < 21 || history.length > 1000) throw new Error("备用行情日线数量不足");
+  return history;
+}
+
+const cashCloseMs = dateMs => dateMs + 21 * 3_600_000;
+const parseMarketNumber = value => Number(String(value ?? "").replace(/[$,]/g, "").trim());
+
+function fallbackReport(asset, history, { price, observed, fetched, note }) {
+  const crypto = asset.symbol === "BTC-USD", zone = assetZone(asset), now = fetched.getTime();
+  const last = Date.parse(history.at(-1).time);
+  return summarizeHistory(asset, history, {
+    meta: { regularMarketPrice: price }, zone, crypto, now, observed, fetched, weekendClose: false, tailRowsIgnored: 0, filledCloses: 0,
+    period: { start: last / 1000, end: last / 1000 + (crypto ? 86_340 : 23_400) },
+    sourceUrl: fallbackSourceUrl(asset), sourceNote: note
+  });
+}
+
+function parseTreasuryCsv(text) {
+  const lines = text.trim().split(/\r?\n/), header = lines[0].split(",").map(value => value.replaceAll('"', "").trim());
+  const dateIndex = header.indexOf("Date"), yieldIndex = header.indexOf("10 Yr");
+  if (dateIndex < 0 || yieldIndex < 0) throw new Error("财政部收益率字段缺失");
+  return lines.slice(1).map(line => {
+    const cols = line.split(",");
+    const date = parseUsDate(cols[dateIndex]);
+    return { time: date === null ? null : cashCloseMs(date), close: Number(cols[yieldIndex]) };
+  }).filter(row => row.time !== null && positive(row.close) && row.close <= 30);
+}
+
+async function collectFallbackAsset(asset, fetchImpl, fetched) {
+  const now = fetched.getTime();
+  if (asset.symbol === "BTC-USD") {
+    const candles = JSON.parse(await fetchPublic(FALLBACK_URLS[asset.symbol], fetchImpl));
+    const ticker = JSON.parse(await fetchPublic(COINBASE_TICKER_URL, fetchImpl));
+    if (!Array.isArray(candles) || candles.length < 21) throw new Error("Coinbase 日线数量无效");
+    const price = Number(ticker?.price), observed = Date.parse(ticker?.time);
+    if (!positive(price) || !Number.isFinite(observed) || observed > now + 300_000 || now - observed > REFRESH_STALE_MS) throw new Error("Coinbase 最新价格或时点无效");
+    const rows = candles.map(row => ({ time: Number(row?.[0]) * 1000, close: Number(row?.[4]) })).sort((left, right) => left.time - right.time).slice(-1000);
+    return fallbackReport(asset, fallbackHistory(rows, now), { price, observed, fetched,
+      note: "Yahoo 不可用时改用 Coinbase BTC-USD 公开日线；比特币按 UTC 自然日计算，收益未含费用。" });
+  }
+  if (asset.symbol === "^VIX") {
+    const text = await fetchPublic(FALLBACK_URLS[asset.symbol], fetchImpl, "text/csv,text/plain,*/*");
+    const rows = text.trim().split(/\r?\n/).slice(1).map(line => {
+      const [date, , , , close] = line.split(",");
+      const stamp = parseUsDate(date);
+      return { time: stamp === null ? null : cashCloseMs(stamp), close: Number(close) };
+    }).filter(row => row.time !== null).slice(-520);
+    const history = fallbackHistory(rows, now), latest = history.at(-1);
+    if (now - Date.parse(latest.time) > 5 * DAY) throw new Error("CBOE VIX 日线已过期");
+    return fallbackReport(asset, history, { price: latest.close, observed: Date.parse(latest.time), fetched,
+      note: "Yahoo 不可用时改用 CBOE 公布的 VIX 日线收盘，表示指数点位变化，不是可直接投资的收益。" });
+  }
+  if (asset.symbol === "^TNX") {
+    const year = fetched.getUTCFullYear(), merged = new Map();
+    for (const item of [year, year - 1]) {
+      try {
+        for (const row of parseTreasuryCsv(await fetchPublic(treasuryUrl(item), fetchImpl, "text/csv,text/plain,*/*"))) merged.set(row.time, row);
+      } catch (error) { if (item === year && merged.size === 0) continue; if (merged.size < 21) throw error; }
+    }
+    const rows = [...merged.values()].sort((left, right) => left.time - right.time).slice(-520);
+    const history = fallbackHistory(rows, now), latest = history.at(-1);
+    if (now - Date.parse(latest.time) > 5 * DAY) throw new Error("财政部 10 年期收益率已过期");
+    return fallbackReport(asset, history, { price: latest.close, observed: Date.parse(latest.time), fetched,
+      note: "Yahoo 不可用时改用美国财政部公布的 10 年期收益率，数值单位为百分比；不是 Yahoo ^TNX，也不是债券投资回报。" });
+  }
+  if (isFuture(asset) || isIndex(asset)) throw new Error("没有可用的备用行情源");
+  const to = utcDate(fetched), from = utcDate(new Date(now - 800 * DAY));
+  const payload = JSON.parse(await fetchPublic(nasdaqHistoryUrl(asset, from, to), fetchImpl));
+  const table = payload?.data?.tradesTable?.rows;
+  if (!Array.isArray(table) || table.length < 21) throw new Error("Nasdaq 日线数量无效");
+  const rows = table.map(row => {
+    const stamp = parseUsDate(row?.date);
+    return { time: stamp === null ? null : cashCloseMs(stamp), close: parseMarketNumber(row?.close) };
+  }).filter(row => row.time !== null).sort((left, right) => left.time - right.time).slice(-520);
+  const history = fallbackHistory(rows, now), latest = history.at(-1);
+  if (now - Date.parse(latest.time) > 5 * DAY) throw new Error("Nasdaq 日线已过期");
+  return fallbackReport(asset, history, { price: latest.close, observed: Date.parse(latest.time), fetched,
+    note: "Yahoo 不可用时改用 Nasdaq 公开 ETF 日线收盘；该备用序列为未复权收盘价，分红或拆分附近的收益可能与 Yahoo 复权口径不同。" });
+}
+
 function cachedAsset(previous, asset, attemptedAt, error) {
   const prior = Array.isArray(previous?.assets) ? [...previous.assets, ...(Array.isArray(previous.macroAssets) ? previous.macroAssets : [])].find(row => row?.id === asset.id && row.symbol === asset.symbol) : null;
   const now = Date.parse(attemptedAt);
-  if (!prior || !positive(prior.price) || prior.sourceUrl !== sourceUrl(asset) || prior.returnBasis !== priceBasis(asset)
+  if (!prior || !positive(prior.price) || !allowedSourceUrls(asset).has(prior.sourceUrl) || prior.returnBasis !== priceBasis(asset)
     || !isoTime(prior.asOf) || !isoTime(prior.fetchedAt) || Date.parse(prior.asOf) > now + 300_000 || Date.parse(prior.fetchedAt) > now + 300_000
     || !Array.isArray(prior.history) || prior.history.length < 2 || prior.history.length > 1000) return emptyAsset(asset, error, attemptedAt);
   let last = -Infinity;
@@ -334,10 +451,17 @@ export async function collectMarketOverview({ fetchImpl = fetch, now = () => new
       try {
         const fetched = clock(now), body = await fetchChart(asset, fetchImpl);
         assets[index] = await repairUnpublishedCloses(parseChart(body, asset, fetched), body, asset, fetchImpl, fetched);
+        if (assets[index].status !== "OK") {
+          try {
+            const fallback = await collectFallbackAsset(asset, fetchImpl, clock(now));
+            if (fallback.status === "OK") assets[index] = fallback;
+          } catch { /* keep the Yahoo partial reading when no independent source is usable */ }
+        }
       }
       catch (error) {
         const message = error.name === "TimeoutError" || error.name === "AbortError" ? "Yahoo 公共行情读取超时" : error instanceof SyntaxError ? "Yahoo 行情响应格式无效" : error.message === "offline" ? "Yahoo 公共行情连接失败" : String(error.message || "Yahoo 公共行情读取失败").slice(0, 180);
-        assets[index] = cachedAsset(previous, asset, clock(now).toISOString(), message);
+        try { assets[index] = await collectFallbackAsset(asset, fetchImpl, clock(now)); }
+        catch { assets[index] = cachedAsset(previous, asset, clock(now).toISOString(), message); }
       }
     }
   }));
