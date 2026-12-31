@@ -1,4 +1,5 @@
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -298,9 +299,15 @@ async function readDeskStore(path, readText) {
 async function writeDeskStore(path, document) {
   await mkdir(dirname(path), { recursive: true });
   const text = `${JSON.stringify(document)}\n`;
-  const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, text, { mode: 0o600 });
-  await rename(temporary, path);
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const file = await open(temporary, "wx", 0o600);
+  try {
+    try { await file.writeFile(text); } finally { await file.close(); }
+    await rename(temporary, path);
+  } catch (error) {
+    await unlink(temporary).catch(cleanup => { if (cleanup.code !== "ENOENT") throw cleanup; });
+    throw error;
+  }
 }
 
 export async function syncOkxDeskStore(ledger, { stateDir, readText = readFile } = {}) {
