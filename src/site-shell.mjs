@@ -31,14 +31,18 @@ export function themeFromCookie(cookieHeader = "") {
 }
 
 // Keep period/shift/date query strings when returning from /api/theme.
+function isSafeReturnPath(value) {
+  if (typeof value !== "string" || value.length > 1024 || !value.startsWith("/") || value.startsWith("//") || /[\x00-\x20\x7f\\]/.test(value)) return false;
+  return !/%|\.\./.test(value.split(/[?#]/)[0]);
+}
+
 export function safeReturnPath(value, fallback = "/") {
-  if (typeof value !== "string" || value.length > 1024 || !value.startsWith("/") || value.startsWith("//") || /[\x00-\x20\x7f\\]/.test(value)) return fallback;
-  if (/%|\.\./.test(value.split(/[?#]/)[0])) return fallback;
-  return value;
+  // Escape Unicode for Location only. Keep existing escapes and query separators intact.
+  return isSafeReturnPath(value) ? value.replace(/[^\x00-\x7f]+/gu, encodeURIComponent) : fallback;
 }
 
 export function themeToggleHref(nextTheme, nextPath = "/") {
-  const path = safeReturnPath(nextPath);
+  const path = isSafeReturnPath(nextPath) ? nextPath : "/";
   return `/api/theme?set=${nextTheme === "dark" ? "dark" : "light"}&next=${encodeURIComponent(path)}`;
 }
 
@@ -73,7 +77,7 @@ export function siteHeader(active, actions = "", { theme = "light", returnTo, th
     const here = members.some(([href]) => href === current);
     links += `<details class="site-group${here ? " is-current" : ""}"><summary>${group}</summary><div class="site-submenu">${members.map(link).join("")}</div></details>`;
   }
-  const themeReturn = safeReturnPath(returnTo || current);
+  const themeReturn = returnTo || current;
   const right = actions || SITE_SETTINGS(theme, themeReturn, themeControl);
   return `<header class="site-header"><div class="site-bar">`
     + `<a class="site-brand" href="/"><span class="site-mark" aria-hidden="true">H</span><span class="site-name">HQ Capital</span></a>`
