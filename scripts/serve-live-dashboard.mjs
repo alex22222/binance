@@ -34,6 +34,7 @@ import { readApprovalControl, writeApprovalControl } from "../src/approval-contr
 import { assertSwitchableStrategy, DEFAULT_STRATEGY_ID, writeStrategyControl } from "../src/strategy-lab.mjs";
 import { assertStrategyGate, loadStrategyGate } from "../src/strategy-governance.mjs";
 import { createWalletLoginManager } from "../src/wallet-login.mjs";
+import * as dashboardAuth from "../src/dashboard-auth.mjs";
 import {
   dashboardAllowedOrigins,
   dashboardAuthConfig,
@@ -156,7 +157,25 @@ function requireAuthentication(request, response) {
   // Remember explicit logout so cached browser Basic credentials cannot sign
   // the user straight back in. The login form replaces this invalid cookie.
   const signedOut = authConfig.enabled && String(request.headers.cookie || "").split(";").some((part) => part.trim() === signedOutCookie);
-  if (!signedOut && dashboardRequestAuthorized(request, authConfig)) return true;
+  if (!authConfig.enabled || (!signedOut && dashboardSessionAuthorized(request, authConfig))) return true;
+  if (!signedOut && request.headers.authorization?.startsWith("Basic ")) {
+    const client = loginClientKey(request);
+    const blocked = loginLimiter.blocked(client);
+    if (!blocked && dashboardRequestAuthorized(request, authConfig)) {
+      loginLimiter.recordSuccess(client);
+      return true;
+    }
+    if (blocked || loginLimiter.recordFailure(client)) {
+      response.writeHead(429, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "900",
+        "X-Content-Type-Options": "nosniff"
+      });
+      response.end(JSON.stringify({ error: "Too many login attempts" }));
+      return false;
+    }
+  }
   if (request.method === "GET" && (["/", "/strategies", "/btc-radar"].includes(request.url) || ["/reviews", "/fund-manager", "/weekly-strategy", "/assets", "/assets/", "/dashboard", "/dashboard/", "/crypto/desk", "/crypto/desk/"].includes(new URL(request.url, "http://localhost").pathname))) {
     response.writeHead(303, {
       "Location": "/login",
@@ -275,6 +294,14 @@ const server = createServer(async (request, response) => {
         "X-Content-Type-Options": "nosniff"
       });
       response.end(JSON.stringify({ success: true }));
+      return;
+    }
+    // Only the website overlay provides this route. Its handler requires a
+    // dedicated Bearer token, independent of browser sessions and login limits.
+    if (dashboardAuth.healthIngestGate?.(request)) {
+      if (await handlePersonalAssetsRequest({ request, response, stateDir: personalAssetsDirectory, requireAllowedOrigin })) return;
+      response.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ error: "Authentication required" }));
       return;
     }
     if (!requireAuthentication(request, response)) return;

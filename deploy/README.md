@@ -55,7 +55,9 @@ Bot notifications append `DASHBOARD_PUBLIC_ORIGIN` as a mobile Dashboard link.
 List extra hostnames, such as a `www` alias, after it separated by commas; links
 always use the first entry.
 The same credentials work in the `/login` form used by Feishu and other mobile
-webviews that do not display an HTTP Basic Auth prompt.
+webviews that do not display an HTTP Basic Auth prompt. Both share the failure
+limit by socket peer. Clients behind one loopback proxy share that limit because
+the Dashboard cannot authenticate forwarded addresses.
 If the bot confirms a wallet disconnect, the Dashboard service may start the
 official BAW QR sign-in flow and therefore shares the protected BAW session
 directory with the bot.
@@ -75,8 +77,15 @@ Personal-assets pages, shared navigation and OCR use the existing Dashboard-only
 loader and immutable `/opt/binance-agentic-personal-assets/releases/<id>/`
 releases. The required modules and the optional supporting files are the
 two lists in `ops/personal-assets/dashboard-release-files.mjs`. No other
-source module, script, or systemd unit is accepted. Then use the guarded
-staging entry:
+source module, script, or systemd unit is accepted.
+
+Prepare the guard separately from the reviewed checkout with
+`node scripts/prepare-dashboard-release-tool.mjs <new-tool-directory>`.
+Keep the complete versioned directory, including the relative entry symlink,
+`dashboard-release/stage.mjs` and its sibling `personal-assets/dashboard-release-files.mjs`.
+Verify both files against the reviewed source and keep the tool root-owned
+and protected from other writers. The commands below assume `current`
+resolves to this tool directory and the documented mounts are available.
 
 ```bash
 sudo node /opt/binance-dashboard-release-tools/current/stage.mjs check /path/to/prepared-ui-payload new-release-id
