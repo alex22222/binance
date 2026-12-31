@@ -122,6 +122,7 @@ ${onPage("/dashboard")} .signal:hover{background:rgba(0,122,255,.04)}
 ${onPage("/dashboard")} .timeline-filter.active{background:var(--surface);box-shadow:0 1px 3px rgba(23,23,33,.12)}
 ${onPage("/dashboard")} .section-head::after{background:linear-gradient(90deg,var(--line),transparent)}
 ${onPage("/dashboard")} .empty{background:none}
+${onPage("/crypto")}{--track:var(--surface-3);--warn:var(--gold);--warn-bg:var(--gold-soft);--alert-bg:rgba(232,131,12,.12)}
 html:not([data-theme=dark]) body:has(form[action="/login"]) input{border-color:var(--line);background:var(--surface);color:var(--text)}
 html:not([data-theme=dark]) body:has(form[action="/login"]) label{color:var(--muted)}
 html:not([data-theme=dark]) body:has(form[action="/login"]) .error{color:var(--red);background:var(--red-soft)}

@@ -201,6 +201,7 @@ function requireAuthentication(request, response) {
 
 const server = createServer(async (request, response) => {
   try {
+    const theme = themeFromCookie(request.headers.cookie);
     if (request.method === "GET" && request.url === "/favicon.svg") {
       response.writeHead(200, {
         "Content-Type": "image/svg+xml; charset=utf-8",
@@ -222,7 +223,7 @@ const server = createServer(async (request, response) => {
         "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(dashboardLoginHtml());
+      response.end(dashboardLoginHtml({ theme }));
       return;
     }
     if (request.method === "POST" && request.url === "/login") {
@@ -241,7 +242,7 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ limited: true }));
+        response.end(dashboardLoginHtml({ theme, limited: true }));
         return;
       }
       if (!dashboardCredentialsAuthorized(body.get("username"), body.get("password"), authConfig)) {
@@ -253,7 +254,7 @@ const server = createServer(async (request, response) => {
             "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff"
           });
-          response.end(dashboardLoginHtml({ limited: true }));
+          response.end(dashboardLoginHtml({ theme, limited: true }));
           return;
         }
         response.writeHead(401, {
@@ -262,7 +263,7 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ invalid: true }));
+        response.end(dashboardLoginHtml({ theme, invalid: true }));
         return;
       }
       loginLimiter.recordSuccess(client);
@@ -305,7 +306,6 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (!requireAuthentication(request, response)) return;
-    const theme = themeFromCookie(request.headers.cookie);
     if (await handlePersonalAssetsRequest({ request, response, stateDir: personalAssetsDirectory, requireAllowedOrigin })) return;
     if (request.method === "GET" && request.url === "/health") {
       response.writeHead(200, {

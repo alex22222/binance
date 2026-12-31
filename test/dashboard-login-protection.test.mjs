@@ -18,12 +18,12 @@ async function handler(t) {
   } finally {
     process.env = original;
   }
-  return async ({ basic, form, cookie } = {}) => {
+  return async ({ basic, form, cookie, login } = {}) => {
     const headers = { cookie };
     if (basic) headers.authorization = "Basic " + Buffer.from(config.username + ":" + basic).toString("base64");
     if (form) headers["content-type"] = "application/x-www-form-urlencoded";
     const request = {
-      method: form ? "POST" : "GET", url: form ? "/login" : "/", headers,
+      method: form ? "POST" : "GET", url: form || login ? "/login" : "/", headers,
       socket: { remoteAddress: "127.0.0.1" },
       async *[Symbol.asyncIterator]() { yield new URLSearchParams({ username: config.username, password: form }).toString(); }
     };
@@ -56,4 +56,16 @@ test("a successful Basic login clears prior failures before the threshold", asyn
   assert.equal((await send({ basic: "fixture-password" })).status, 200);
   for (let i = 0; i < 7; i++) assert.equal((await send({ basic: "invalid" })).status, 303);
   assert.equal((await send({ form: "invalid" })).status, 429);
+});
+
+test("login and every failed form render honor the saved theme", async t => {
+  const send = await handler(t);
+  const cookie = "hq-theme=dark";
+  assert.match((await send({ login: true, cookie })).body.slice(0, 100), /data-theme="dark"/);
+  for (let i = 1; i <= 9; i++) {
+    const response = await send({ form: "invalid", cookie });
+    assert.equal(response.status, i < 8 ? 401 : 429);
+    assert.match(response.body.slice(0, 100), /data-theme="dark"/);
+  }
+  assert.doesNotMatch((await send({ login: true, cookie: "hq-theme=light" })).body.slice(0, 100), /data-theme="dark"/);
 });
