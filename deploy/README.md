@@ -56,8 +56,12 @@ List extra hostnames, such as a `www` alias, after it separated by commas; links
 always use the first entry.
 The same credentials work in the `/login` form used by Feishu and other mobile
 webviews that do not display an HTTP Basic Auth prompt. Both share the failure
-limit by socket peer. Clients behind one loopback proxy share that limit because
-the Dashboard cannot authenticate forwarded addresses.
+limit by socket peer by default, including clients behind one proxy.
+Leave `DASHBOARD_EXCLUSIVE_PROXY_IP` unset unless only the proxy can connect
+from that exact peer address, including on the same host. Loopback alone is
+insufficient. This one HTTPS hop must overwrite X-Real-IP with the address it
+observes, append that address to X-Forwarded-For and set X-Forwarded-Proto to
+`https`. Only that observed address can then separate failure counts.
 If the bot confirms a wallet disconnect, the Dashboard service may start the
 official BAW QR sign-in flow and therefore shares the protected BAW session
 directory with the bot.
