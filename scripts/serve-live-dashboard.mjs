@@ -14,6 +14,7 @@ import { createAvailableUsdtLoader } from "../src/wallet-balance.mjs";
 import { liveDashboardHtml } from "../src/live-dashboard-html.mjs";
 import { themeFromCookie } from "../src/site-shell.mjs";
 import { dashboardLoginHtml } from "../src/dashboard-login-html.mjs";
+import { dashboardDocumentPath, dashboardLoginLocation, safeDashboardReturn } from "../src/dashboard-navigation.mjs";
 import { createLoginLimiter, loginClientKey } from "../src/dashboard-login-limit.mjs";
 import { dashboardHealth } from "../src/dashboard-health.mjs";
 import { strategyLabHtml } from "../src/strategy-lab-html.mjs";
@@ -176,9 +177,9 @@ function requireAuthentication(request, response) {
       return false;
     }
   }
-  if (request.method === "GET" && (["/", "/strategies", "/btc-radar"].includes(request.url) || ["/reviews", "/fund-manager", "/weekly-strategy", "/assets", "/assets/", "/dashboard", "/dashboard/", "/crypto/desk", "/crypto/desk/"].includes(new URL(request.url, "http://localhost").pathname))) {
+  if (request.method === "GET" && dashboardDocumentPath(request.url) && !String(request.headers.accept || "").includes("application/json")) {
     response.writeHead(303, {
-      "Location": "/login",
+      "Location": dashboardLoginLocation(request.url),
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff"
     });
@@ -211,9 +212,10 @@ const server = createServer(async (request, response) => {
       response.end(await readFile(faviconPath));
       return;
     }
-    if (request.method === "GET" && request.url === "/login") {
+    if (request.method === "GET" && new URL(request.url, "http://localhost").pathname === "/login") {
+      const next = safeDashboardReturn(new URL(request.url, "http://localhost").searchParams.get("next"));
       if (dashboardSessionAuthorized(request, authConfig)) {
-        response.writeHead(303, { "Location": "/", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        response.writeHead(303, { "Location": next, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
         response.end();
         return;
       }
@@ -223,16 +225,18 @@ const server = createServer(async (request, response) => {
         "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(dashboardLoginHtml({ theme }));
+      response.end(dashboardLoginHtml({ theme, next }));
       return;
     }
     if (request.method === "POST" && request.url === "/login") {
+      requireAllowedOrigin(request);
       if (!String(request.headers["content-type"] || "").startsWith("application/x-www-form-urlencoded")) {
         response.writeHead(415, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
         response.end("Form submission required");
         return;
       }
       const body = await readFormBody(request);
+      const next = safeDashboardReturn(body.get("next"));
       const client = loginClientKey(request);
       if (loginLimiter.blocked(client)) {
         response.writeHead(429, {
@@ -242,7 +246,7 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ theme, limited: true }));
+        response.end(dashboardLoginHtml({ theme, limited: true, next }));
         return;
       }
       if (!dashboardCredentialsAuthorized(body.get("username"), body.get("password"), authConfig)) {
@@ -254,7 +258,7 @@ const server = createServer(async (request, response) => {
             "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff"
           });
-          response.end(dashboardLoginHtml({ theme, limited: true }));
+          response.end(dashboardLoginHtml({ theme, limited: true, next }));
           return;
         }
         response.writeHead(401, {
@@ -263,12 +267,12 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ theme, invalid: true }));
+        response.end(dashboardLoginHtml({ theme, invalid: true, next }));
         return;
       }
       loginLimiter.recordSuccess(client);
       response.writeHead(303, {
-        "Location": "/",
+        "Location": next,
         "Set-Cookie": dashboardSessionCookie(authConfig, Date.now(), { remember: body.get("remember") === "1" }),
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff"

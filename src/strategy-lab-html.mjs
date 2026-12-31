@@ -92,8 +92,8 @@ export function strategyLabHtml({ theme = "light" } = {}) {
     .secondary:hover { border-color: var(--faint); }
     .empty { padding: 23px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 18px 0; color: var(--muted); }
     .empty strong { color: var(--text); display: block; margin-bottom: 5px; }
-    .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; margin: 22px 0; }
-    .fact { border-top: 1px solid var(--line); padding-top: 17px; }
+    .facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; margin: 22px 0; min-width: 0; }
+    .fact { border-top: 1px solid var(--line); padding-top: 17px; min-width: 0; overflow-wrap: anywhere; }
     .fact p { color: var(--muted); }
     details { border-top: 1px solid var(--line); padding: 14px 0; }
     summary { cursor: pointer; color: var(--blue); }
@@ -130,7 +130,7 @@ export function strategyLabHtml({ theme = "light" } = {}) {
       .dossier { padding: 21px 16px 30px; } h2 { font-size: 25px; } .thesis { font-size: 15px; } .breadcrumb { font-size: 12px; margin-bottom: 12px; }
       .verdict { padding: 13px 15px; } .verdict strong { font-size: 16px; } .section-tabs { gap: 3px; margin-bottom: 20px; } .section-tabs button { padding: 11px 12px; font-size: 13px; }
       .evidence-tabs { width: 100%; } .evidence-tabs button { flex: 1; padding: 6px 10px; } .metrics { grid-template-columns: 1fr 1fr; gap: 19px 14px; margin: 21px 0; }
-      .metric:nth-child(2) { border: 0; } .insights, .facts { grid-template-columns: 1fr; gap: 22px; } .insight { padding-left: 14px; }
+      .metric:nth-child(2) { border: 0; } .insights, .facts { grid-template-columns: minmax(0, 1fr); gap: 22px; } .insight { padding-left: 14px; }
       .actions { gap: 12px; } .primary, .secondary { padding: 10px 13px; } th, td { padding: 11px 12px; }
       .table-hint { display: block; margin: 0 0 8px; }
     }
@@ -184,8 +184,10 @@ export function strategyLabHtml({ theme = "light" } = {}) {
       if (catalog.summary) parent.append(el("p", "note", catalog.summary));
       if (catalog.benchmarks?.length) {
         const grid = el("div", "decision-metrics");
-        for (const item of catalog.benchmarks) { const cell = el("div"); cell.append(el("span", "note", item.label), el("strong", "", item.value), el("span", "note", item.window)); grid.append(cell); }
+        for (const item of catalog.benchmarks.slice(0, 3)) { const cell = el("div"); cell.append(el("span", "note", item.label === "周频 20 日年化" ? "周频（20 日信号）· 回测年化" : item.label), el("strong", "", item.value), el("span", "note", item.window)); grid.append(cell); }
         parent.append(grid);
+        parent.append(el("p", "note", "同组口径：底层价格代理 · 美元收益率 · 同窗口、同成本；资金与仓位口径以原档案为准，未提供的不推断。不是实盘净值。"));
+        for (const item of catalog.benchmarks.slice(3)) parent.append(el("p", "note", "独立窗口（不可横排比较）：" + item.label + " " + item.value + " · " + item.window));
       }
       const gate = active?.governance;
       parent.append(el("p", "note", (gate?.allowed ? "新增买入：门禁允许" : "新增买入：未获实盘资格") + (gate?.reasons?.length ? " · " + gate.reasons.join(" / ") : "") + (catalog.nextStep ? " · " + catalog.nextStep : "")));
@@ -219,6 +221,17 @@ export function strategyLabHtml({ theme = "light" } = {}) {
         const experiments = latestDaily()?.strategies.filter(s => s.parentStrategyId === strategy.id) || [];
         if (experiments.length) { parent.append(el("h3", "", "独立 Paper 子实验 · 每日留档")); table(parent, ["实验", "状态", "评分", "快照间净变化"], experiments.map(s => [s.name, dailyStatus(s.sources.paper.status), dailyScore(s.sources.paper), s.sources.paper.daily.netPnlUsdt == null ? "—" : number(s.sources.paper.daily.netPnlUsdt, 4) + " U"])); }
       }
+    }
+    function renderEvidenceClocks(parent, strategy) {
+      const paper = data.paper?.[strategy.id], archive = data.dailyJournal;
+      const archived = archive?.records?.find(day => day.strategies?.some(row => row.strategyId === strategy.id));
+      const observation = paper?.position ? paper.position.markedAt : paper?.lastObservation?.observedAt || paper?.lastObservation?.at || paper?.lastObservation?.sessionDate;
+      const grid = el("section", "facts"); grid.setAttribute("aria-label", "三个独立证据时钟");
+      const clock = (title, status, asOf, note) => { const card = el("div", "fact"); card.append(el("h3", "", title), el("p", "", status), el("p", "source-meta", "截至：" + age(asOf)), el("p", "note", note)); grid.append(card); };
+      clock("前向 Paper 最近观察", paper?.status === "AVAILABLE" ? paper.collectionStatus && !["OK", "SUCCESS"].includes(paper.collectionStatus) ? "采集状态：" + paper.collectionStatus : observation ? "已有观察 · 非实盘" : "报告存在，观察日期未核实" : reportFailure(paper), observation, "采集/报告更新 " + date(paper?.updatedAt) + "；不抵销每日归档缺口。日期缺失不推断 Paper 未运行。");
+      clock("每日归档", archive?.status === "ERROR" ? "部分归档校验失败" : archived ? "有档案 · 不代表今日完整" : "尚无该策略归档", archived?.generatedAt || (archived?.date ? archived.date + "T00:00:00+08:00" : null), "独立归档时钟；不补造历史，不因此启动已暂停任务。");
+      clock("实盘结果", data.trace?.status === "ERROR" ? "日志读取失败" : strategy.performance?.trades ? "已有已完成平仓" : "尚无已完成平仓", strategy.performance?.period?.to, "真实成交与当前持仓分开；不使用 Paper 或归档评分代替实盘收益。");
+      parent.append(grid);
     }
     function button(text, className, action) { const node = el("button", className, text); node.addEventListener("click", action); return node; }
     function defaultEvidence(strategy) {
@@ -406,6 +419,7 @@ export function strategyLabHtml({ theme = "light" } = {}) {
       if (gate?.approvedBy) verdict.append(el("p", "note", (experimental ? "实验性例外授权（研究未通过）" : "独立复核：" + gate.reviewedBy) + " · 授权：" + gate.approvedBy + " · 到期（UTC）：" + gate.expiresAt));
       if (experimental) verdict.append(el("p", "note", "仅豁免研究晋级条件，不豁免执行风控；不自动续期。单笔 ≤ " + number(gate.limits?.maxTradeUsdt) + " USDT · 最多 " + number(gate.limits?.maxOpenPositions, 0) + " 仓 · 已实现日净亏损达 " + number(gate.limits?.dailyLossLimitUsdt) + " USDT 后停止新增买入（不保证总亏损封顶）。"));
       parent.append(verdict);
+      renderEvidenceClocks(parent, strategy);
       const tabs = el("nav", "section-tabs"); tabs.setAttribute("aria-label", "研究档案章节");
       for (const [id, label] of [["daily", "每日记录"], ["overview", "研究概览"], ["performance", "表现与风险"], ["rules", "规则与来源"]]) { const item = button(label, "", () => { section = id; renderDossier(); }); item.setAttribute("aria-pressed", String(id === section)); tabs.append(item); } parent.append(tabs);
       ({ daily: renderDaily, overview: renderOverview, performance: renderPerformance, rules: renderRules })[section](parent, strategy);

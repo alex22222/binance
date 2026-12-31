@@ -72,7 +72,7 @@ test("strategy catalogs remain wallet-scoped and cannot grant execution", () => 
 
 test("new overview keeps controls off the switcher, uses nonce CSP and retains explicit Binance execution access", () => {
   const html = agenticWalletHtml({ nonce: "test-nonce" });
-  assert.match(html, /交易总览/);
+  assert.match(html, /<h1>钱包总览<\/h1>/);
   assert.match(html, /Binance Agentic Wallet/);
   assert.match(html, /OKX Agentic Wallet/);
   assert.match(html, /手机、电脑查看同一方案/);
