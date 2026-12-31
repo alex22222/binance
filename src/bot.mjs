@@ -997,7 +997,7 @@ async function requestTradeApproval(config, state, statePath, details) {
   await notify(
     state,
     [
-      `[Agentic Stock Bot] ${request.side} ${approvalControl.enabled ? "AUTO APPROVAL QUEUED" : "APPROVAL REQUIRED"}`,
+      `[Agentic Stock Bot] ${request.side} ${autoDecision ? "AUTO APPROVAL QUEUED" : "APPROVAL REQUIRED"}`,
       `${request.symbol} ${request.address}`,
       valueLine,
       ...(request.allocation ? [
