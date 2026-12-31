@@ -90,6 +90,13 @@ test("dashboard records one exact approval without writing the bot state", async
     const strategyPage = await fetch(`${origin}/strategies`);
     assert.equal(strategyPage.status, 200);
     assert.match(await strategyPage.text(), /id="strategyComparison"/);
+    const darkStrategy = await fetch(`${origin}/strategies`, { headers: { Cookie: "hq-theme=dark" } });
+    assert.match(await darkStrategy.text(), /data-theme="dark"/);
+    const darkExecution = await fetch(`${origin}/dashboard?view=execution`, { headers: { Cookie: "hq-theme=dark" } });
+    assert.equal(darkExecution.status, 200);
+    assert.match(await darkExecution.text(), /data-theme="dark"/);
+    const periodReview = await fetch(`${origin}/reviews?period=7d`);
+    assert.match(await periodReview.text(), /next=%2Freviews%3Fperiod%3D7d/);
 
     const researchResponse = await fetch(`${origin}/api/strategy-research`);
     assert.equal(researchResponse.status, 200);
@@ -423,7 +430,7 @@ test("dashboard protects public access with basic auth and an exact HTTPS origin
     const loginPage = await fetch(`${origin}/login`);
     assert.equal(loginPage.status, 200);
     const loginHtml = await loginPage.text();
-    assert.match(loginHtml, /登录手机 Dashboard/);
+    assert.match(loginHtml, /登录 Dashboard/);
     assert.match(loginHtml, /<input name="remember" type="checkbox" value="1" checked>在这台设备上保持登录 30 天/);
 
     const invalidLogin = await fetch(`${origin}/login`, {

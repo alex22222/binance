@@ -12,6 +12,7 @@ import { createNasdaqStockMarketLoader } from "../src/nasdaq-stock-market.mjs";
 import { fetchNasdaqStockQuote } from "../src/theoretical-price.mjs";
 import { createAvailableUsdtLoader } from "../src/wallet-balance.mjs";
 import { liveDashboardHtml } from "../src/live-dashboard-html.mjs";
+import { themeFromCookie } from "../src/site-shell.mjs";
 import { dashboardLoginHtml } from "../src/dashboard-login-html.mjs";
 import { createLoginLimiter, loginClientKey } from "../src/dashboard-login-limit.mjs";
 import { dashboardHealth } from "../src/dashboard-health.mjs";
@@ -200,6 +201,7 @@ function requireAuthentication(request, response) {
 
 const server = createServer(async (request, response) => {
   try {
+    const theme = themeFromCookie(request.headers.cookie);
     if (request.method === "GET" && request.url === "/favicon.svg") {
       response.writeHead(200, {
         "Content-Type": "image/svg+xml; charset=utf-8",
@@ -221,7 +223,7 @@ const server = createServer(async (request, response) => {
         "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(dashboardLoginHtml());
+      response.end(dashboardLoginHtml({ theme }));
       return;
     }
     if (request.method === "POST" && request.url === "/login") {
@@ -240,7 +242,7 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ limited: true }));
+        response.end(dashboardLoginHtml({ theme, limited: true }));
         return;
       }
       if (!dashboardCredentialsAuthorized(body.get("username"), body.get("password"), authConfig)) {
@@ -252,7 +254,7 @@ const server = createServer(async (request, response) => {
             "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff"
           });
-          response.end(dashboardLoginHtml({ limited: true }));
+          response.end(dashboardLoginHtml({ theme, limited: true }));
           return;
         }
         response.writeHead(401, {
@@ -261,7 +263,7 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ invalid: true }));
+        response.end(dashboardLoginHtml({ theme, invalid: true }));
         return;
       }
       loginLimiter.recordSuccess(client);
@@ -322,7 +324,7 @@ const server = createServer(async (request, response) => {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(liveDashboardHtml());
+      response.end(liveDashboardHtml({ theme }));
       return;
     }
     if (request.method === "GET" && request.url === "/strategies") {
@@ -331,7 +333,7 @@ const server = createServer(async (request, response) => {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(strategyLabHtml());
+      response.end(strategyLabHtml({ theme }));
       return;
     }
     if (request.method === "GET" && new URL(request.url, `http://${host}:${port}`).pathname === "/reviews") {
@@ -342,7 +344,9 @@ const server = createServer(async (request, response) => {
         "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(tradeReviewHtml({ nonce }));
+      const period = new URL(request.url, `http://${host}:${port}`).searchParams.get("period");
+      const reviewReturn = ["7d", "30d", "all"].includes(period) ? `/reviews?period=${period}` : "/reviews";
+      response.end(tradeReviewHtml({ nonce, theme, returnTo: reviewReturn }));
       return;
     }
     if (request.method === "GET" && new URL(request.url, `http://${host}:${port}`).pathname === "/api/review") {
@@ -377,7 +381,7 @@ const server = createServer(async (request, response) => {
         "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(btcRadarHtml({ nonce }));
+      response.end(btcRadarHtml({ nonce, theme, returnTo: "/btc-radar?view=detail" }));
       return;
     }
     if (request.method === "GET" && request.url === "/api/btc-radar") {
@@ -403,7 +407,7 @@ const server = createServer(async (request, response) => {
     if (request.method === "GET" && new URL(request.url, `http://${host}:${port}`).pathname === "/fund-manager") {
       const parameters = new URL(request.url, `http://${host}:${port}`).searchParams;
       const html = await loadManagerPage(resolve(projectRoot, process.env.FUND_MANAGER_DIR || "state/fund-manager"), {
-        date: parameters.get("date"), edition: parameters.get("edition") || "daily"
+        date: parameters.get("date"), edition: parameters.get("edition") || "daily", theme
       });
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
@@ -425,7 +429,9 @@ const server = createServer(async (request, response) => {
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"
       });
-      response.end(html ? weeklyResearchHtml(status) : JSON.stringify(status));
+      const week = url.searchParams.get("week");
+      const weeklyReturn = week ? `/weekly-strategy?week=${encodeURIComponent(week)}` : "/weekly-strategy";
+      response.end(html ? weeklyResearchHtml(status, { theme, returnTo: weeklyReturn }) : JSON.stringify(status));
       return;
     }
     if (request.method === "GET" && request.url === "/api/strategy-research") {
