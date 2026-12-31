@@ -31,10 +31,17 @@ function responses(overrides = {}) {
     const symbol = decodeURIComponent(new URL(href).pathname.split("/").at(-1));
     const asset = [...ASSETS, ...MACRO_ASSETS].find(row => row.symbol === symbol);
     assert.ok(asset, "only the fixed universe is queried");
-    assert.equal(new URL(href).searchParams.get("interval"), "1d");
+    const interval = new URL(href).searchParams.get("interval");
+    assert.ok(["1d", "1h"].includes(interval));
     active += 1; maximum = Math.max(maximum, active);
     await new Promise(resolve => setTimeout(resolve, 1));
     active -= 1;
+    if (interval === "1h") {
+      const hourly = overrides[`${symbol}#1h`];
+      if (hourly === undefined || hourly === "FAIL") throw new Error("offline");
+      const payload = typeof hourly === "function" ? hourly(asset) : hourly;
+      return new Response(JSON.stringify(payload));
+    }
     if (overrides[symbol] === "FAIL") throw new Error("offline");
     const payload = typeof overrides[symbol] === "function" ? overrides[symbol](chart(asset), asset) : overrides[symbol] || chart(asset);
     return new Response(JSON.stringify(payload));
@@ -156,6 +163,34 @@ test("old missing points are retained without a permanent warning, while an affe
   assert.equal(current.signals[0].ma200, null, "a missing model observation is never silently dropped");
 });
 
+test("a cash-market holiday null close is retained but does not block VIX returns", async () => {
+  const now = Date.parse("2025-12-26T22:00:00Z");
+  const report = await collectMarketOverview({ now, fetchImpl: responses({ "^VIX": () => {
+    const stamps = [];
+    let date = Date.parse("2025-12-26T14:30:00Z");
+    while (stamps.length < 40) {
+      if (![0, 6].includes(new Date(date).getUTCDay())) stamps.unshift(date / 1000);
+      date -= DAY;
+    }
+    const holiday = Date.parse("2025-12-25T14:30:00Z") / 1000;
+    const closes = stamps.map((stamp, index) => stamp === holiday ? null : 15 + index / 10);
+    const periodStart = Date.parse("2025-12-26T14:30:00Z") / 1000, periodEnd = periodStart + 6.5 * 3_600;
+    return { chart: { result: [{ meta: { symbol: "^VIX", currency: "USD", instrumentType: "INDEX", exchangeTimezoneName: "America/Chicago",
+      regularMarketPrice: closes.at(-1), regularMarketTime: periodEnd, currentTradingPeriod: { regular: { start: periodStart, end: periodEnd } } },
+      timestamp: stamps, indicators: { quote: [{ close: closes }] } }], error: null } };
+  } }) });
+  const row = report.assets.find(asset => asset.symbol === "^VIX");
+  assert.equal(row.history.some(bar => bar.time.startsWith("2025-12-25") && bar.close === null), true);
+  assert.equal(row.missingHistoryCount, 1);
+  assert.equal(row.status, "OK");
+  assert.equal(typeof row.change5d, "number");
+  const tradingGap = await collectMarketOverview({ now: NOW, fetchImpl: responses({ "^VIX": body => {
+    body.chart.result[0].indicators.quote[0].close[258] = null;
+    return body;
+  } }) });
+  assert.equal(tradingGap.assets.find(asset => asset.symbol === "^VIX").status, "PARTIAL");
+});
+
 test("failed sources retain exact previous times and never replace a good asset with a fabricated zero", async () => {
   const first = await collectMarketOverview({ now: NOW, fetchImpl: responses() });
   const second = await collectMarketOverview({ now: NOW + 900_000, previous: first, fetchImpl: responses({ SPY: "FAIL" }) });
@@ -231,4 +266,113 @@ test("a futures terminal same-session live update is not counted as an extra tra
  assert.ok(Math.abs(oil.change5d-(359/354-1)*100)<1e-9);
  const malformed=await collectMarketOverview({now,fetchImpl:responses({"CL=F":body=>{const r=body.chart.result[0];r.timestamp[2]=r.timestamp[1]+60;return body;}})});
  assert.equal(malformed.macroAssets.find(a=>a.symbol==="CL=F").status,"FAILED");
+});
+
+test("NYMEX weekend quotes retain the actual Friday close despite Yahoo's synthetic Saturday session", async () => {
+  const cases = [
+    ["2026-11-08T12:00:00Z", "2026-11-06T21:59:58Z", "2026-11-07T05:00:00Z"],
+    ["2026-06-07T12:00:00Z", "2026-06-05T20:59:58Z", "2026-06-06T04:00:00Z"],
+    ["2026-11-01T12:00:00Z", "2026-10-30T20:59:58Z", "2026-10-31T04:00:00Z"]
+  ];
+  for (const [nowText, quoteText, phantomStart] of cases) {
+    const now = Date.parse(nowText), quote = Date.parse(quoteText) / 1000;
+    const fixture = body => {
+      const row = body.chart.result[0], shift = quote - row.timestamp.at(-1) - 7 * 3600;
+      row.timestamp = row.timestamp.map(stamp => stamp + shift);
+      Object.assign(row.meta, { exchangeName: "NYM", regularMarketTime: quote,
+        currentTradingPeriod: { regular: { start: Date.parse(phantomStart) / 1000, end: Date.parse(phantomStart) / 1000 + 86340 } } });
+      return body;
+    };
+    const report = await collectMarketOverview({ now, fetchImpl: responses({ "CL=F": fixture, "BZ=F": fixture }) });
+    for (const asset of report.macroAssets.filter(row => ["CL=F", "BZ=F"].includes(row.symbol))) {
+      assert.equal(asset.status, "OK", `${nowText} ${asset.symbol}: ${asset.error}`);
+      assert.equal(asset.asOf, new Date(quote * 1000).toISOString());
+      assert.equal(asset.sessionState, "CLOSED");
+      assert.match(asset.sourceNote, /周末休市.*非实时/);
+    }
+    for (const [at, patch] of [
+      [now, row => { row.meta.exchangeName = "OTHER"; }],
+      [now, row => { row.meta.regularMarketTime -= 86400; }],
+      [now, row => { row.meta.regularMarketTime -= 2 * 3600; }],
+      [Date.parse(nowText.slice(0, 10) + "T23:59:00Z"), () => {}]
+    ]) {
+      const invalid = await collectMarketOverview({ now: at, fetchImpl: responses({ "CL=F": body => { fixture(body); patch(body.chart.result[0]); return body; } }) });
+      assert.equal(invalid.macroAssets.find(row => row.symbol === "CL=F").status, "FAILED", "not a recent Friday close or market has reopened");
+    }
+  }
+});
+
+function hourlyBars(asset, points) {
+  const stamps = points.map(([time]) => Date.parse(time) / 1000);
+  const closes = points.map(([, close]) => close);
+  return { chart: { result: [{ meta: { symbol: asset.symbol, currency: "USD", regularMarketPrice: closes.at(-1) }, timestamp: stamps,
+    indicators: { quote: [{ close: closes }] } }], error: null } };
+}
+
+test("an unpublished completed daily close is repaired from the same-session quote or hourly bars", async () => {
+  const unpublished = body => {
+    const row = body.chart.result[0];
+    row.indicators.quote[0].close[259] = null;
+    row.indicators.adjclose[0].adjclose[259] = null;
+    return body;
+  };
+  const filled = await collectMarketOverview({ now: NOW, fetchImpl: responses({ SPY: unpublished }) });
+  const spy = filled.assets[0];
+  assert.equal(spy.status, "OK");
+  assert.equal(spy.history.at(-1).close, 359);
+  assert.equal(spy.change1d, (359 / 358 - 1) * 100);
+  assert.match(spy.sourceNote, /回补/);
+  assert.equal(filled.signals[0].status, "OK");
+
+  const missingHourly = await collectMarketOverview({ now: NOW, fetchImpl: responses({
+    SPY: body => { body.chart.result[0].indicators.adjclose[0].adjclose[258] = null; return body; }
+  }) });
+  assert.equal(missingHourly.assets[0].status, "PARTIAL");
+  assert.equal(missingHourly.assets[0].history[258].close, null);
+
+  const btcNow = Date.parse("2026-11-08T12:00:00Z");
+  const repairedBtc = await collectMarketOverview({ now: btcNow, fetchImpl: responses({
+    "BTC-USD": body => { body.chart.result[0].indicators.quote[0].close[258] = null; return body; },
+    "BTC-USD#1h": asset => hourlyBars(asset, [["2026-11-07T22:00:00Z", 357.5], ["2026-11-07T23:00:00Z", 358.25], ["2026-11-08T01:00:00Z", 359]])
+  }) });
+  const btc = repairedBtc.assets.find(row => row.symbol === "BTC-USD");
+  assert.equal(btc.history.find(bar => bar.time.startsWith("2026-11-07")).close, 358.25);
+  assert.equal(btc.status, "OK");
+  assert.match(btc.sourceNote, /回补/);
+});
+
+test("holiday nulls stay unrepaired and delayed futures quotes remain usable within two hours", async () => {
+  const holiday = await collectMarketOverview({ now: Date.parse("2025-12-26T22:00:00Z"), fetchImpl: responses({ "^VIX": () => {
+    const stamps = [];
+    let date = Date.parse("2025-12-26T14:30:00Z");
+    while (stamps.length < 40) {
+      if (![0, 6].includes(new Date(date).getUTCDay())) stamps.unshift(date / 1000);
+      date -= DAY;
+    }
+    const holidayStamp = Date.parse("2025-12-25T14:30:00Z") / 1000;
+    const closes = stamps.map((stamp, index) => stamp === holidayStamp ? null : 15 + index / 10);
+    const periodStart = Date.parse("2025-12-26T14:30:00Z") / 1000, periodEnd = periodStart + 6.5 * 3_600;
+    return { chart: { result: [{ meta: { symbol: "^VIX", currency: "USD", instrumentType: "INDEX", exchangeTimezoneName: "America/Chicago",
+      regularMarketPrice: closes.at(-1), regularMarketTime: periodEnd, currentTradingPeriod: { regular: { start: periodStart, end: periodEnd } } },
+      timestamp: stamps, indicators: { quote: [{ close: closes }] } }], error: null } };
+  } }) });
+  assert.equal(holiday.assets.find(asset => asset.symbol === "^VIX").history.some(bar => bar.time.startsWith("2025-12-25") && bar.close === null), true);
+
+  const sessionNow = Date.parse("2026-11-06T18:00:00Z");
+  const futures = ageMinutes => body => {
+    const row = body.chart.result[0];
+    row.meta.regularMarketTime = sessionNow / 1000 - ageMinutes * 60;
+    row.meta.currentTradingPeriod.regular = { start: Date.parse("2026-11-06T05:00:00Z") / 1000, end: Date.parse("2026-11-07T04:59:00Z") / 1000 };
+    return body;
+  };
+  const delayed = await collectMarketOverview({ now: sessionNow, fetchImpl: responses({ "CL=F": futures(70), "BZ=F": futures(70) }) });
+  assert.equal(delayed.macroAssets.find(row => row.symbol === "CL=F").status, "OK");
+  const expired = await collectMarketOverview({ now: sessionNow, fetchImpl: responses({ "CL=F": futures(130) }) });
+  assert.equal(expired.macroAssets.find(row => row.symbol === "CL=F").status, "FAILED");
+  const equity = await collectMarketOverview({ now: Date.parse("2026-11-06T18:00:00Z"), fetchImpl: responses({ SPY: body => {
+    body.chart.result[0].meta.regularMarketTime = Date.parse("2026-11-06T16:50:00Z") / 1000;
+    body.chart.result[0].meta.currentTradingPeriod.regular = { start: Date.parse("2026-11-06T14:30:00Z") / 1000, end: Date.parse("2026-11-06T21:00:00Z") / 1000 };
+    return body;
+  } }) });
+  assert.equal(equity.assets[0].status, "FAILED", "cash equities still expire after 45 minutes in session");
 });

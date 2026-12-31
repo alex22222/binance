@@ -5,6 +5,7 @@ import { join } from "node:path";
 const DAY = 86_400_000;
 const MAX_BYTES = 2_000_000;
 const REFRESH_STALE_MS = 45 * 60_000;
+const FUTURE_SESSION_STALE_MS = 2 * 60 * 60_000;
 export const ASSETS = Object.freeze([
   ["spy", "SPY", "标普 500", "equity"], ["qqq", "QQQ", "纳指 100", "equity"], ["iwm", "IWM", "美国小盘股", "equity"],
   ["aiq", "AIQ", "人工智能与科技 ETF", "ai"], ["smh", "SMH", "半导体 ETF", "ai"], ["igv", "IGV", "软件 ETF", "ai"],
@@ -25,11 +26,63 @@ const positive = value => typeof value === "number" && Number.isFinite(value) &&
 const timestamp = value => Number.isSafeInteger(value) && value >= 946_684_800;
 const isoTime = value => typeof value === "string" && Number.isFinite(Date.parse(value));
 const sourceUrl = asset => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(asset.symbol)}?range=2y&interval=1d&events=div%2Csplits`;
+const hourlyUrl = (asset, startMs, endMs) => `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(asset.symbol)}?period1=${Math.floor(startMs / 1000)}&period2=${Math.ceil(endMs / 1000)}&interval=1h`;
+const assetZone = asset => asset.symbol === "BTC-USD" ? "UTC" : isIndex(asset) ? "America/Chicago" : "America/New_York";
 const isFuture = asset => ["CL=F", "BZ=F"].includes(asset.symbol);
 const isIndex = asset => ["^VIX", "^TNX"].includes(asset.symbol);
 const priceBasis = asset => asset.symbol === "BTC-USD" || isIndex(asset) || isFuture(asset) ? "price_return" : "adjusted_total_return";
 const dateFormats = Object.fromEntries(["UTC", "America/New_York", "America/Chicago"].map(timeZone => [timeZone, new Intl.DateTimeFormat("en-CA", { timeZone })]));
 const localDate = (time, timeZone) => dateFormats[timeZone].format(new Date(time));
+const nyClock = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+const utcDate = date => date.toISOString().slice(0, 10);
+function observedFixedHoliday(year, month, day) {
+  const date = new Date(Date.UTC(year, month - 1, day)), weekday = date.getUTCDay();
+  if (weekday === 6) date.setUTCDate(day - 1);
+  if (weekday === 0) date.setUTCDate(day + 1);
+  return utcDate(date);
+}
+function nthWeekday(year, month, weekday, n) {
+  const date = new Date(Date.UTC(year, month - 1, 1));
+  date.setUTCDate(1 + (weekday - date.getUTCDay() + 7) % 7 + (n - 1) * 7);
+  return utcDate(date);
+}
+function lastWeekday(year, month, weekday) {
+  const date = new Date(Date.UTC(year, month, 0));
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() - weekday + 7) % 7);
+  return utcDate(date);
+}
+function goodFriday(year) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = (h + l - 7 * m + 114) % 31 + 1;
+  const easter = new Date(Date.UTC(year, month - 1, day));
+  easter.setUTCDate(easter.getUTCDate() - 2);
+  return utcDate(easter);
+}
+function usCashHoliday(date) {
+  const year = Number(date.slice(0, 4));
+  return date === observedFixedHoliday(year, 1, 1) || date === nthWeekday(year, 1, 1, 3) || date === nthWeekday(year, 2, 1, 3)
+    || date === goodFriday(year) || date === lastWeekday(year, 5, 1) || date === observedFixedHoliday(year, 6, 19)
+    || date === observedFixedHoliday(year, 7, 4) || date === nthWeekday(year, 9, 1, 1) || date === nthWeekday(year, 11, 4, 4)
+    || date === observedFixedHoliday(year, 12, 25);
+}
+function closedSessionNull(bar, zone) {
+  if (bar.close !== null) return false;
+  const date = localDate(Date.parse(bar.time), zone), weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+  return weekday === 0 || weekday === 6 || usCashHoliday(date);
+}
+function isFridayWeekendClose(meta, now) {
+  if (meta.exchangeName !== "NYM") return false;
+  const minutes = time => { const parts = Object.fromEntries(nyClock.formatToParts(new Date(time)).map(row => [row.type, row.value])); return Number(parts.hour) * 60 + Number(parts.minute); };
+  const dayDate = Date.parse(localDate(now, "America/New_York") + "T12:00:00Z"), day = new Date(dayDate).getUTCDay();
+  if (!(day === 5 && minutes(now) >= 17 * 60 || day === 6 || day === 0 && minutes(now) < 18 * 60)) return false;
+  const friday = new Date(dayDate - (day === 0 ? 2 : day === 6 ? 1 : 0) * DAY).toISOString().slice(0, 10);
+  const observed = meta.regularMarketTime * 1000;
+  // CL and BZ are NYMEX contracts. Accept only the latest Friday close,
+  // never an arbitrary old quote or a quote after Sunday's Globex reopening.
+  return localDate(observed, "America/New_York") === friday && minutes(observed) >= 16 * 60 + 15 && minutes(observed) < 17 * 60 + 5;
+}
 const sourceNote = asset => asset.symbol === "^TNX" ? "Yahoo ^TNX 收益率报价，数值单位为百分比；收益率变动按基点展示，不是债券投资回报。"
   : isFuture(asset) ? "Yahoo 原油近月连续期货，单位美元/桶；不是现货或 USO ETF，换月可能影响涨跌。"
   : asset.symbol === "BTC-USD"
@@ -43,8 +96,8 @@ function emptyAsset(asset, error, attemptedAt) {
     lastAttemptAt: attemptedAt, intraday: false, sessionState: "UNKNOWN", missingHistoryCount: 0, stale: true };
 }
 
-async function fetchChart(asset, fetchImpl) {
-  const response = await fetchImpl(sourceUrl(asset), { method: "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
+async function fetchYahoo(url, fetchImpl) {
+  const response = await fetchImpl(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
     headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0" } });
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`Yahoo 公共行情 HTTP ${response.status}`); }
   if (!response.body || Number(response.headers.get("content-length")) > MAX_BYTES) { await response.body?.cancel().catch(() => {}); throw new Error("行情响应为空或超过大小限制"); }
@@ -61,6 +114,7 @@ async function fetchChart(asset, fetchImpl) {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } finally { await reader.cancel().catch(() => {}); }
 }
+async function fetchChart(asset, fetchImpl) { return fetchYahoo(sourceUrl(asset), fetchImpl); }
 
 function session(meta, now, crypto) {
   if (crypto) return "CONTINUOUS";
@@ -84,9 +138,11 @@ function parseChart(body, asset, fetched) {
   const period = meta.currentTradingPeriod?.regular;
   if (!timestamp(period?.start) || !timestamp(period?.end) || period.end <= period.start || period.end - period.start > 86_400) throw new Error("Yahoo 交易时段数据无效");
   const observed = meta.regularMarketTime * 1000;
+  const weekendClose = future && isFridayWeekendClose(meta, now);
+  const sessionStaleMs = future ? FUTURE_SESSION_STALE_MS : REFRESH_STALE_MS;
   if (now - observed > (crypto ? REFRESH_STALE_MS : 5 * DAY)
-    || (!crypto && now >= period.start * 1000 + REFRESH_STALE_MS && now < period.end * 1000 && now - observed > REFRESH_STALE_MS)
-    || (!crypto && now >= period.end * 1000 + REFRESH_STALE_MS && observed < period.end * 1000 - REFRESH_STALE_MS)) throw new Error("Yahoo 行情原始时点已过期");
+    || (!crypto && !weekendClose && now >= period.start * 1000 + sessionStaleMs && now < period.end * 1000 && now - observed > sessionStaleMs)
+    || (!crypto && !weekendClose && now >= period.end * 1000 + REFRESH_STALE_MS && observed < period.end * 1000 - REFRESH_STALE_MS)) throw new Error("Yahoo 行情原始时点已过期");
   const stamps = row.timestamp, quotes = row.indicators?.quote?.[0]?.close;
   const adjusted = row.indicators?.adjclose?.[0]?.adjclose;
   if (!Array.isArray(stamps) || stamps.length < 2 || stamps.length > 1000 || !Array.isArray(quotes) || quotes.length !== stamps.length
@@ -110,22 +166,113 @@ function parseChart(body, asset, fetched) {
     return { time: new Date(stamp * 1000).toISOString(), close: raw === null || close === null ? null : close };
   });
   if (observed < dailyStamps.at(-1) * 1000 - 300_000) throw new Error("Yahoo 最新报价与日线时点不匹配");
+  return summarizeHistory(asset, history, { meta, zone, crypto, now, observed, fetched, weekendClose, tailRowsIgnored, period, filledCloses: 0 });
+}
+
+function summarizeHistory(asset, history, { meta, zone, crypto, now, observed, fetched, weekendClose, tailRowsIgnored, period, filledCloses }) {
   const latest = history.at(-1), lastTime = Date.parse(latest.time);
   const returnsSynchronized = localDate(observed, zone) === localDate(lastTime, zone);
   const intraday = crypto ? Math.floor(lastTime / DAY) * DAY + DAY > now
     : localDate(lastTime, zone) === localDate(period.start * 1000, zone) && now < period.end * 1000;
   const missingHistoryCount = history.filter(bar => bar.close === null).length;
-  const recentMissing = history.slice(-21).some(bar => bar.close === null);
+  // Yahoo sometimes labels a cash-market holiday with a null close. Keep the
+  // placeholder in history, but do not treat that closed session as a data gap.
+  const sessionHistory = crypto ? history : history.filter(bar => !closedSessionNull(bar, zone));
+  const recentMissing = sessionHistory.slice(-21).some(bar => bar.close === null);
   const change = days => {
-    const window = history.slice(-(days + 1));
+    const window = sessionHistory.slice(-(days + 1));
     return !returnsSynchronized || window.length !== days + 1 || window.some(bar => bar.close === null) ? null : (window.at(-1).close / window[0].close - 1) * 100;
   };
-  const yieldChanges = asset.symbol === "^TNX" ? Object.fromEntries([1, 5, 20].map(days => [`change${days}dBp`, change(days) === null ? null : (history.at(-1).close - history.at(-1 - days).close) * 100])) : {};
+  const yieldChanges = asset.symbol === "^TNX" ? Object.fromEntries([1, 5, 20].map(days => [`change${days}dBp`, change(days) === null ? null : (sessionHistory.at(-1).close - sessionHistory.at(-1 - days).close) * 100])) : {};
   return { ...asset, ...yieldChanges, price: meta.regularMarketPrice, change1d: change(1), change5d: change(5), change20d: change(20),
-    asOf: new Date(observed).toISOString(), fetchedAt: fetched.toISOString(), sourceUrl: sourceUrl(asset), status: !returnsSynchronized || recentMissing || history.length < 21 ? "PARTIAL" : "OK",
-    error: !returnsSynchronized ? "最新报价与日线交易日期不同步，当前收益强弱暂不计算；模型仅保留已确认收盘历史" : recentMissing ? "近期收益窗口存在缺失日线，受影响收益未计算" : history.length < 21 ? "日线数量不足以计算 20 日收益" : null,
-    history, tailRowsIgnored, returnBasis: priceBasis(asset), sourceNote: sourceNote(asset) + (tailRowsIgnored ? " 接口末尾同交易日的盘中重复行不计为额外交易日；独立报价保留原时间。" : ""), returnsAsOf: latest.time, lastAttemptAt: fetched.toISOString(),
-    intraday, sessionState: session(meta, now, crypto), missingHistoryCount, returnsSynchronized, stale: false };
+    asOf: new Date(observed).toISOString(), fetchedAt: fetched.toISOString(), sourceUrl: sourceUrl(asset), status: !returnsSynchronized || recentMissing || sessionHistory.length < 21 ? "PARTIAL" : "OK",
+    error: !returnsSynchronized ? "最新报价与日线交易日期不同步，当前收益强弱暂不计算；模型仅保留已确认收盘历史" : recentMissing ? "近期收益窗口存在缺失日线，受影响收益未计算" : sessionHistory.length < 21 ? "日线数量不足以计算 20 日收益" : null,
+    history, tailRowsIgnored, returnBasis: priceBasis(asset), sourceNote: sourceNote(asset) + (tailRowsIgnored ? " 接口末尾同交易日的盘中重复行不计为额外交易日；独立报价保留原时间。" : "") + (weekendClose ? " 周末休市，保留最近周五收盘时点；非实时成交报价。" : "") + (filledCloses ? " 未发布的已收盘日线已用同一来源的小时线或收盘报价回补。" : ""), returnsAsOf: latest.time, lastAttemptAt: fetched.toISOString(),
+    intraday: weekendClose ? false : intraday, sessionState: weekendClose ? "CLOSED" : session(meta, now, crypto), missingHistoryCount, returnsSynchronized, stale: false };
+}
+
+function chartRepairContext(body, asset, fetched) {
+  const row = body.chart.result[0], meta = row.meta, crypto = asset.symbol === "BTC-USD", future = isFuture(asset);
+  const zone = assetZone(asset), now = fetched.getTime(), period = meta.currentTradingPeriod.regular;
+  const stamps = row.timestamp, quotes = row.indicators.quote[0].close, adjusted = row.indicators?.adjclose?.[0]?.adjclose;
+  const tailRowsIgnored = future && stamps.length > 2 && timestamp(stamps.at(-1)) && timestamp(stamps.at(-2))
+    && stamps.at(-1) > stamps.at(-2) && stamps.at(-1) * 1000 <= now
+    && now < period.end * 1000 && stamps.at(-1) >= period.start && stamps.at(-1) < period.end
+    && localDate(stamps.at(-1) * 1000, zone) === localDate(stamps.at(-2) * 1000, zone)
+    && localDate(stamps.at(-2) * 1000, zone) === localDate(period.start * 1000, zone) ? 1 : 0;
+  return { meta, zone, crypto, future, index: isIndex(asset), now, observed: meta.regularMarketTime * 1000, fetched, period,
+    weekendClose: future && isFridayWeekendClose(meta, now), tailRowsIgnored, quotes: tailRowsIgnored ? quotes.slice(0, -1) : quotes,
+    adjusted: Array.isArray(adjusted) ? (tailRowsIgnored ? adjusted.slice(0, -1) : adjusted) : null };
+}
+
+function adjustmentRatio(history, ctx) {
+  if (ctx.crypto || ctx.index || ctx.future) return 1;
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index].close !== null && positive(ctx.quotes[index]) && positive(ctx.adjusted?.[index])) return ctx.adjusted[index] / ctx.quotes[index];
+  }
+  return null;
+}
+
+function completedUnpublished(bar, history, row, asset, now) {
+  if (bar.close !== null) return false;
+  const zone = assetZone(asset), crypto = asset.symbol === "BTC-USD";
+  if (!crypto && closedSessionNull(bar, zone)) return false;
+  const stamp = Date.parse(bar.time);
+  if (crypto) return Math.floor(stamp / DAY) * DAY + DAY <= now;
+  return !(row.intraday && bar.time === history.at(-1).time);
+}
+
+function fillHistoryClose(history, index, rawClose, ratio) {
+  if (history[index].close !== null || !positive(rawClose) || ratio === null) return false;
+  const close = rawClose * ratio;
+  if (!positive(close)) return false;
+  history[index] = { time: history[index].time, close };
+  return true;
+}
+
+function hourlyClosesByDate(body, asset, now) {
+  const results = body?.chart?.result;
+  if (body?.chart?.error || !Array.isArray(results) || results.length !== 1) throw new Error("Yahoo 未返回有效小时线");
+  const row = results[0], meta = row.meta, stamps = row.timestamp, closes = row.indicators?.quote?.[0]?.close;
+  if (meta?.symbol !== asset.symbol || meta.currency !== "USD") throw new Error("Yahoo 小时线标的或币种不匹配");
+  if (!Array.isArray(stamps) || stamps.length < 2 || stamps.length > 1000 || !Array.isArray(closes) || closes.length !== stamps.length) throw new Error("Yahoo 小时线缺失");
+  const zone = assetZone(asset), byDate = new Map(), deltas = [];
+  let previous = -Infinity;
+  for (let index = 0; index < stamps.length; index += 1) {
+    const stamp = stamps[index], close = closes[index];
+    if (!timestamp(stamp) || stamp <= previous || stamp * 1000 > now + 300_000) throw new Error("Yahoo 小时线存在未来、重复或乱序时点");
+    if (previous > 0) deltas.push(stamp - previous);
+    previous = stamp;
+    if (close !== null && !positive(close)) throw new Error("Yahoo 小时线包含无效数值");
+    if (positive(close)) byDate.set(localDate(stamp * 1000, zone), close);
+  }
+  deltas.sort((left, right) => left - right);
+  const median = deltas[Math.floor(deltas.length / 2)];
+  if (!(median >= 60 && median <= 3 * 3600)) throw new Error("Yahoo 小时线间隔无效");
+  return byDate;
+}
+
+async function repairUnpublishedCloses(parsed, body, asset, fetchImpl, fetched) {
+  const ctx = chartRepairContext(body, asset, fetched);
+  const history = parsed.history.map(bar => ({ ...bar }));
+  const ratio = adjustmentRatio(history, ctx);
+  let filledCloses = 0;
+  const latestIndex = history.length - 1;
+  if (completedUnpublished(history[latestIndex], history, parsed, asset, ctx.now)
+    && localDate(ctx.observed, ctx.zone) === localDate(Date.parse(history[latestIndex].time), ctx.zone)
+    && fillHistoryClose(history, latestIndex, ctx.meta.regularMarketPrice, ratio)) filledCloses += 1;
+  const gaps = history.map((bar, index) => ({ bar, index })).filter(({ bar }) => completedUnpublished(bar, history, parsed, asset, ctx.now));
+  const recentGaps = gaps.filter(({ index }) => index >= Math.max(0, history.length - 21));
+  if (recentGaps.length) {
+    try {
+      const start = Date.parse(recentGaps[0].bar.time) - DAY, end = Date.parse(recentGaps.at(-1).bar.time) + 2 * DAY;
+      const hourly = hourlyClosesByDate(await fetchYahoo(hourlyUrl(asset, start, end), fetchImpl), asset, ctx.now);
+      for (const { bar, index } of recentGaps) {
+        if (fillHistoryClose(history, index, hourly.get(localDate(Date.parse(bar.time), ctx.zone)), ratio)) filledCloses += 1;
+      }
+    } catch { /* keep the unpublished daily close visible when hourly repair is unavailable */ }
+  }
+  return filledCloses ? summarizeHistory(asset, history, { ...ctx, filledCloses }) : parsed;
 }
 
 function cachedAsset(previous, asset, attemptedAt, error) {
@@ -150,7 +297,9 @@ function riskSignal(asset) {
     targetVolPct: 10, targetExposurePct: null, previousExposurePct: null, exposureChangePp: null, modelOnly: true,
     error: asset.error, sourceNote: "使用已收盘复权日线；20 日对数收益样本波动率 × √252。假设目标年化波动率 10%，敞口上限 100%；仅模型代理，不是账户仓位。日线时点为该日标签。" };
   if (asset.status === "FAILED" || asset.stale) return { ...signal, status: asset.stale && asset.status !== "FAILED" ? "STALE" : asset.status };
-  const closed = asset.intraday ? asset.history.slice(0, -1) : asset.history;
+  const zone = assetZone(asset);
+  let closed = asset.intraday ? asset.history.slice(0, -1) : asset.history;
+  if (asset.symbol !== "BTC-USD") closed = closed.filter(bar => !closedSessionNull(bar, zone));
   signal.asOf = closed.at(-1)?.time ?? null;
   if (closed.length < 200 || closed.slice(-200).some(bar => bar.close === null)) return { ...signal, status: asset.status === "CACHED" ? "CACHED" : "PARTIAL", error: "模型需要最近 200 根完整的已收盘日线" };
   const prices = closed.map(bar => bar.close), latest = prices.at(-1);
@@ -182,7 +331,10 @@ export async function collectMarketOverview({ fetchImpl = fetch, now = () => new
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (cursor < UNIVERSE.length) {
       const index = cursor++, asset = UNIVERSE[index];
-      try { assets[index] = parseChart(await fetchChart(asset, fetchImpl), asset, clock(now)); }
+      try {
+        const fetched = clock(now), body = await fetchChart(asset, fetchImpl);
+        assets[index] = await repairUnpublishedCloses(parseChart(body, asset, fetched), body, asset, fetchImpl, fetched);
+      }
       catch (error) {
         const message = error.name === "TimeoutError" || error.name === "AbortError" ? "Yahoo 公共行情读取超时" : error instanceof SyntaxError ? "Yahoo 行情响应格式无效" : error.message === "offline" ? "Yahoo 公共行情连接失败" : String(error.message || "Yahoo 公共行情读取失败").slice(0, 180);
         assets[index] = cachedAsset(previous, asset, clock(now).toISOString(), message);

@@ -4,7 +4,7 @@ const DAY = 86_400_000;
 const MAX_BYTES = 2_000_000;
 const WINDOW_DAYS = 7;
 export const CRYPTO_NEWS_SOURCES = Object.freeze([
-  { id: "coindesk", label: "CoinDesk", url: "https://www.coindesk.com/arc/outboundfeeds/rss", kind: "news", hosts: ["www.coindesk.com", "coindesk.com"] },
+  { id: "coindesk", label: "CoinDesk", url: "https://www.coindesk.com/arc/outboundfeeds/rss", fallbackUrls: ["https://feeds.feedburner.com/CoinDesk"], kind: "news", hosts: ["www.coindesk.com", "coindesk.com"] },
   { id: "cointelegraph", label: "Cointelegraph", url: "https://cointelegraph.com/rss", kind: "news", hosts: ["cointelegraph.com", "www.cointelegraph.com"] },
   { id: "decrypt", label: "Decrypt", url: "https://decrypt.co/feed", kind: "news", hosts: ["decrypt.co"] },
   { id: "okx-announcements", label: "OKX 官方公告", url: "https://www.okx.com/zh-hans/help/section/announcements-latest-announcements", kind: "announcement", hosts: ["www.okx.com"] }
@@ -98,9 +98,16 @@ export function parseNewsFeed(text, { source = CRYPTO_NEWS_SOURCES[0], now = () 
 export function parseOkxAnnouncements(text, { source = CRYPTO_NEWS_SOURCES.find(row => row.kind === "announcement"), now = () => new Date(), fetchedAt } = {}) {
   const definition = sourceDefinition(source), current = clock(now);
   if (typeof text !== "string" || Buffer.byteLength(text) > MAX_BYTES) throw new Error("OKX 公告页面超过大小限制");
-  const states = [...text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].filter(([, attrs]) => /\bid\s*=\s*["']appState["']/i.test(attrs) && /\btype\s*=\s*["']application\/json["']/i.test(attrs));
+  const states = [...text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].flatMap(([, attrs, body]) => {
+    if (/\bid\s*=\s*["']appState["']/i.test(attrs) && /\btype\s*=\s*["']application\/json["']/i.test(attrs)) return [JSON.parse(body).appContext];
+    if (!/\bdata-okfe-hydration-state(?:\s|=|$)/i.test(attrs)) return [];
+    // The new transport wraps JSON in a string literal. Decode data only;
+    // never execute the hydration script or the site's parseData function.
+    return [...body.matchAll(/\bwindow\.__INIT_STATE__\.appContext\s*=\s*parseData\(\s*("(?:[^"\\]|\\.)*")\s*,\s*(['"])appState\2\s*,\s*(['"])appContext\3\s*\)\s*;/g)]
+      .map(([, literal]) => JSON.parse(JSON.parse(literal)).appContext);
+  });
   if (states.length !== 1) throw new Error("OKX 公告页面缺少有效 SSR 数据");
-  const context = JSON.parse(states[0][2]).appContext;
+  const context = states[0];
   const articles = context?.initialProps?.sectionData?.articleList;
   if (context?.isSSRSuccess !== true || context?.serverSideProps?.isTransientCmsFailure !== false || context?.serverSideProps?.page !== 1 || context?.serverSideProps?.cfLocale !== "zh-CN"
     || articles?.pageNum !== 1 || !Array.isArray(articles.list) || articles.list.length > 100) throw new Error("OKX 公告 SSR 状态无效或读取未完成");
@@ -140,8 +147,8 @@ export function matchNewsToInstrument(item, instrument) {
   return match ? [match] : [];
 }
 
-async function fetchSource(source, fetchImpl) {
-  const response = await fetchImpl(source.url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
+async function fetchSourceUrl(url, source, fetchImpl) {
+  const response = await fetchImpl(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
     headers: { "User-Agent": "Mozilla/5.0", Accept: source.kind === "announcement" ? "text/html" : "application/rss+xml,application/xml,text/xml", "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8" } });
   if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error(`HTTP ${response.status}`); }
   if (Number(response.headers.get("content-length")) > MAX_BYTES || !response.body) { await response.body?.cancel().catch(() => {}); throw new Error("来源响应为空或超过大小限制"); }
@@ -159,13 +166,38 @@ async function fetchSource(source, fetchImpl) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
-function cachedSource(previous, source, now) {
-  const prior = Array.isArray(previous?.sources) ? previous.sources.find(row => row?.id === source.id && row.url === source.url) : null;
-  if (!prior || !["OK", "CACHED"].includes(prior.status) || !Array.isArray(prior.items) || prior.items.length > 100 || !validTime(prior.fetchedAt, now) || !validTime(prior.lastSuccessAt, now)
+async function readNewsSource(source, fetchImpl, now) {
+  const urls = [source.url, ...(Array.isArray(source.fallbackUrls) ? source.fallbackUrls : [])];
+  let lastError;
+  for (const url of urls) {
+    try {
+      const text = await fetchSourceUrl(url, source, fetchImpl), retrieved = clock(now);
+      const options = { source, now: retrieved, fetchedAt: retrieved.toISOString() };
+      const items = source.kind === "announcement" ? parseOkxAnnouncements(text, options) : parseNewsFeed(text, options);
+      return { retrieved, items };
+    } catch (error) { lastError = error; }
+  }
+  throw lastError;
+}
+
+export function previousSuccessAt(prior, now) {
+  if (typeof prior?.lastSuccessAt !== "string" || typeof prior.lastAttemptAt !== "string") return null;
+  const success = Date.parse(prior.lastSuccessAt), attempt = Date.parse(prior.lastAttemptAt);
+  if (!Number.isFinite(success) || success > now || new Date(success).toISOString() !== prior.lastSuccessAt
+    || !Number.isFinite(attempt) || attempt > now || new Date(attempt).toISOString() !== prior.lastAttemptAt) return null;
+  if (prior.status === "OK") return prior.fetchedAt === prior.lastSuccessAt && attempt <= success ? prior.lastSuccessAt : null;
+  if (attempt < success) return null;
+  if (prior.status === "CACHED" && prior.fetchedAt === prior.lastSuccessAt) return prior.lastSuccessAt;
+  if (prior.status === "FAILED" && prior.fetchedAt === null && Array.isArray(prior.items) && !prior.items.length) return prior.lastSuccessAt;
+  return null;
+}
+
+function cachedSource(prior, source, now) {
+  if (prior.status === "FAILED" || !Array.isArray(prior.items) || prior.items.length > 100
     || now - Date.parse(prior.lastSuccessAt) > WINDOW_DAYS * DAY) return null;
   const items = prior.items.map(row => row?.sourceId === source.id && row.kind === source.kind ? headline(row, source, now) : null);
   if (items.some((row, index) => row === null && withinWindow(prior.items[index]?.publishedAt, now))) return null;
-  return { fetchedAt: prior.fetchedAt, lastSuccessAt: prior.lastSuccessAt, items: deduplicate(items) };
+  return { fetchedAt: prior.fetchedAt, items: deduplicate(items) };
 }
 
 export async function collectCryptoNews({ instruments, previous = null, fetchImpl = fetch, now = () => new Date() }) {
@@ -175,14 +207,15 @@ export async function collectCryptoNews({ instruments, previous = null, fetchImp
     const lastAttemptAt = clock(now).toISOString();
     const coverage = source.kind === "announcement" ? "OKX 全球简体中文最新公告首页的部分标题；七天仅为发布时间过滤，不是完整七天检索。" : `${source.label} 最新 RSS 部分标题；七天仅为发布时间过滤，不是完整七天检索。`;
     try {
-      const text = await fetchSource(source, fetchImpl), retrieved = clock(now);
-      const options = { source, now: retrieved, fetchedAt: retrieved.toISOString() };
-      const items = source.kind === "announcement" ? parseOkxAnnouncements(text, options) : parseNewsFeed(text, options);
+      const { retrieved, items } = await readNewsSource(source, fetchImpl, now);
       return { id: source.id, label: source.label, url: source.url, kind: source.kind, status: "OK", lastAttemptAt, fetchedAt: retrieved.toISOString(), lastSuccessAt: retrieved.toISOString(), error: null, coverage, items };
     } catch (error) {
-      const cached = cachedSource(previous, source, clock(now).getTime());
+      const prior = Array.isArray(previous?.sources) ? previous.sources.find(row => row?.id === source.id && row.url === source.url && row.kind === source.kind) : null;
+      const failedAt = clock(now).getTime();
+      const lastSuccessAt = previousSuccessAt(prior, failedAt);
+      const cached = lastSuccessAt ? cachedSource(prior, source, failedAt) : null;
       return { id: source.id, label: source.label, url: source.url, kind: source.kind, status: cached ? "CACHED" : "FAILED", lastAttemptAt,
-        fetchedAt: cached?.fetchedAt ?? null, lastSuccessAt: cached?.lastSuccessAt ?? null, error: error.name === "TimeoutError" || error.name === "AbortError" ? "来源读取超时" : "来源读取或解析失败", coverage, items: cached?.items || [] };
+        fetchedAt: cached?.fetchedAt ?? null, lastSuccessAt, error: error.name === "TimeoutError" || error.name === "AbortError" ? "来源读取超时" : "来源读取或解析失败", coverage, items: cached?.items || [] };
     }
   }));
   const allFailed = sources.every(row => row.status === "FAILED"), incomplete = sources.some(row => row.status !== "OK");

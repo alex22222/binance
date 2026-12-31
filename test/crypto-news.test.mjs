@@ -14,10 +14,12 @@ function responses(content = {}) {
   return async (href, options) => {
     assert.equal(options.method, "GET");
     assert.equal(options.headers["User-Agent"], "Mozilla/5.0");
-    const entry = CRYPTO_NEWS_SOURCES.find(row => row.url === href);
+    const entry = CRYPTO_NEWS_SOURCES.find(row => row.url === href || row.fallbackUrls?.includes(href));
     assert.ok(entry, "only fixed public sources may be fetched");
-    const value = content[entry.id];
+    const fallback = entry.fallbackUrls?.includes(href);
+    const value = fallback ? content[`${entry.id}Fallback`] ?? content[entry.id] : content[entry.id];
     if (value === "FAIL") throw new Error("network failed");
+    if (!fallback && content[`${entry.id}Primary`] === "FAIL") return new Response("challenge", { status: 429 });
     return new Response(value ?? (entry.kind === "announcement" ? okxHtml() : rss()), { status: 200 });
   };
 }
@@ -107,6 +109,25 @@ test("the combined source pool preserves older matching headlines beyond the fir
   const report = await collectCryptoNews({ instruments: [instrument("SPCX")], now: NOW, fetchImpl: responses({ coindesk, decrypt }) });
   assert.equal(report.byBase[0].items.length, 1);
   assert.equal(report.byBase[0].items[0].sourceId, "decrypt");
+});
+
+test("CoinDesk falls back to the public Feedburner mirror without accepting foreign article hosts", async () => {
+  const report = await collectCryptoNews({ instruments: [instrument("BTC")], now: NOW, fetchImpl: responses({
+    coindeskPrimary: "FAIL",
+    coindeskFallback: rss(item("Bitcoin fallback headline"))
+  }) });
+  const coindesk = report.sources.find(row => row.id === "coindesk");
+  assert.equal(coindesk.status, "OK");
+  assert.equal(coindesk.url, "https://www.coindesk.com/arc/outboundfeeds/rss");
+  assert.equal(coindesk.items[0].title, "Bitcoin fallback headline");
+  assert.equal(coindesk.items[0].url, "https://www.coindesk.com/markets/bitcoin-update");
+  const blocked = await collectCryptoNews({ instruments: [instrument("BTC")], now: NOW, fetchImpl: responses({
+    coindeskPrimary: "FAIL",
+    coindeskFallback: rss(item("Bitcoin mirror", "https://feeds.feedburner.com/CoinDesk"))
+  }) });
+  assert.equal(blocked.sources.find(row => row.id === "coindesk").items.length, 0);
+  const failed = await collectCryptoNews({ instruments: [instrument("BTC")], now: NOW, fetchImpl: responses({ coindesk: "FAIL" }) });
+  assert.equal(failed.sources.find(row => row.id === "coindesk").status, "FAILED");
 });
 
 test("all failed sources and overlarge responses remain explicit unavailable states", async () => {
