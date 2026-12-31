@@ -254,6 +254,7 @@ export async function loadOkxDeskLedger({
 } = {}) {
   let markdown = null;
   let kind = "unavailable";
+  let fallback = false;
   try {
     markdown = await readText(ledgerPath, "utf8");
     kind = ledgerPath === fixturePath ? "fixture" : ledgerPath === VAULT_LEDGER_PATH ? "vault" : "copy";
@@ -262,6 +263,7 @@ export async function loadOkxDeskLedger({
       try {
         markdown = await readText(fixturePath, "utf8");
         kind = "fixture";
+        fallback = true;
       } catch { kind = "unavailable"; }
     }
   }
@@ -271,7 +273,7 @@ export async function loadOkxDeskLedger({
   return {
     ...parsed,
     reports,
-    source: { kind, label, readAt: new Date().toISOString() }
+    source: { kind, label, readAt: new Date().toISOString(), ...(fallback ? { fallback: true } : {}) }
   };
 }
 
@@ -305,7 +307,10 @@ export async function syncOkxDeskStore(ledger, { stateDir, readText = readFile }
   if (!stateDir) return ledger;
   const path = join(stateDir, "okx-desk", "shifts.json");
   const document = deskStoreDocument(ledger);
-  if (ledger.source.kind === "unavailable") {
+  // A missing live log may fall back to the built-in fixture for display, but
+  // that sample must never replace the last real saved shifts.
+  const keepSaved = ledger.source.kind === "unavailable" || ledger.source.fallback === true;
+  if (keepSaved) {
     try {
       const stored = await readDeskStore(path, readText);
       return { ...stored, source: { ...stored.source, store: "saved" } };
