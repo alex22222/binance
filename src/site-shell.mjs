@@ -39,8 +39,8 @@ export function themeFromCookie(cookieHeader = "") {
 
 // Keep period/shift/date query strings when returning from /api/theme.
 export function safeReturnPath(value, fallback = "/") {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return fallback;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return fallback;
+  if (typeof value !== "string" || value.length > 1024 || !value.startsWith("/") || value.startsWith("//") || /[\x00-\x20\x7f\\]/.test(value)) return fallback;
+  if (/%|\.\./.test(value.split(/[?#]/)[0])) return fallback;
   return value;
 }
 

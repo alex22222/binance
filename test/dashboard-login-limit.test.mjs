@@ -22,3 +22,23 @@ test("unverified headers cannot change a direct or loopback peer key", () => {
   assert.equal(loginClientKey({ socket: { remoteAddress: "198.51.100.2" }, headers: { "x-forwarded-for": "203.0.113.4" } }), "198.51.100.2");
   assert.equal(loginClientKey({ socket: {}, headers: {} }), "unknown");
 });
+
+test("only an explicitly exclusive peer and matching single-hop observations identify a client", () => {
+  const peer = "127.0.0.1", ip = "192.0.2.4";
+  const headers = { "x-forwarded-proto": "https", "x-real-ip": ip, "x-forwarded-for": "192.0.2.9, " + ip };
+  const key = (extra, trusted = peer, remoteAddress = peer) =>
+    loginClientKey({ socket: { remoteAddress }, headers: { ...headers, ...extra } }, trusted);
+  assert.equal(key({}, ""), peer);
+  assert.equal(key({}, "127.0.0.2"), peer);
+  assert.equal(key({}, peer, "192.0.2.8"), "192.0.2.8");
+  assert.equal(key({ "x-forwarded-proto": "http" }), peer);
+  assert.equal(key({ "x-real-ip": undefined }), peer);
+  assert.equal(key({ "x-forwarded-for": undefined }), peer);
+  assert.equal(key({ "x-forwarded-for": "192.0.2.4, 192.0.2.9" }), peer);
+  for (const value of ["", "unknown", "192.0.2.1:44", "fe80::1%eth0", ip + ", " + ip]) {
+    assert.equal(key({ "x-real-ip": value, "x-forwarded-for": value }), peer);
+  }
+  assert.equal(key({}), ip);
+  assert.equal(key({ "x-forwarded-for": ip }), ip);
+  assert.equal(key({ "x-real-ip": "2001:db8::1", "x-forwarded-for": "2001:db8::1" }), "2001:db8::1");
+});
