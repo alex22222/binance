@@ -303,7 +303,16 @@ export function buildDashboardSnapshot({
     Number.isFinite(approvalExpiresAtMs) &&
     nowMs <= approvalExpiresAtMs
   );
-  const automaticallyApproved = approvalIsFresh && approvalControl?.enabled === true;
+  // Auto-approval never records a decision for audit-unavailable official RWA
+  // orders. Those requests stay manually decidable while the switch is on.
+  const requiresManualAuditAcknowledgement = (
+    state.approvalRequest?.audit?.status === "OFFICIAL_RWA_UNSUPPORTED_ACKNOWLEDGED"
+  );
+  const automaticallyApproved = (
+    approvalIsFresh &&
+    approvalControl?.enabled === true &&
+    !requiresManualAuditAcknowledgement
+  );
   const orderReviewRequired = state.pendingOrder?.status === "REVIEW_REQUIRED";
   const orderReviewError = orderReviewRequired
     ? state.pendingOrder.lastError || `Order review required: ${state.pendingOrder.reviewReason || "unknown reason"}`
