@@ -1,15 +1,24 @@
 import assert from "node:assert/strict";
+import { ServerResponse } from "node:http";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { handlePersonalAssetsRequest } from "../src/personal-assets-routes.mjs";
-import { safeReturnPath, themeToggleHref } from "../src/site-shell.mjs";
+import { safeReturnPath, siteHeader, themeToggleHref } from "../src/site-shell.mjs";
 
-async function toggle(next) {
-  const request = { method: "GET", headers: {}, url: "/api/theme?" + new URLSearchParams({ set: "dark", next }) };
-  const response = { writeHead(status, headers) { this.status = status; this.headers = headers; }, end() {} };
+async function redirect(url) {
+  const request = { method: "GET", headers: {}, url };
+  const response = new ServerResponse(request);
+  const wire = new PassThrough();
+  response.assignSocket(wire);
   await handlePersonalAssetsRequest({ request, response });
-  assert.equal(response.status, 302);
-  assert.match(response.headers["Set-Cookie"], /^hq-theme=dark;/);
-  return response.headers.Location;
+  const headers = wire.read().toString("latin1");
+  assert.match(headers, /^HTTP\/1\.1 302 /);
+  assert.match(headers, /^Set-Cookie: hq-theme=dark;/m);
+  return headers.match(/^Location: (.+)$/m)[1];
+}
+
+function toggle(next) {
+  return redirect("/api/theme?" + new URLSearchParams({ set: "dark", next }));
 }
 
 test("theme redirects reject decoded controls and ambiguous paths", async () => {
@@ -25,4 +34,27 @@ test("theme redirects preserve local page parameters and fragments", async () =>
     assert.equal(await toggle(next), next);
     assert.equal(themeToggleHref("dark", next), "/api/theme?set=dark&next=" + encodeURIComponent(next));
   }
+});
+
+test("theme redirects encode Unicode without changing query structure or existing escapes", async () => {
+  const origin = "https://example.invalid";
+  for (const next of [
+    "/assets?category=书籍&tag=A%26B&tag=%2b+%25&empty=&flag#章节📖",
+    "/assets?分组=日本語&tag=e\u0301&tag=%E4%B9%A6#résumé",
+    "/目录?category=" + "书".repeat(128) + "#末尾"
+  ]) {
+    const expected = new URL(next, origin);
+    const link = siteHeader("/assets", "", { returnTo: next }).match(/href="(\/api\/theme\?set=dark&next=[^"]+)"/)[1];
+    for (const location of [await toggle(next), await redirect(link)]) {
+      assert.equal(location, expected.pathname + expected.search + expected.hash);
+      const target = new URL(location, origin);
+      assert.equal(target.origin, origin);
+      assert.deepEqual([...target.searchParams], [...expected.searchParams]);
+      assert.equal(target.hash, expected.hash);
+    }
+  }
+});
+
+test("theme redirects use UTF-8 escapes even for Latin-1 characters allowed by Node", async () => {
+  assert.equal(await toggle("/assets?category=café#été"), "/assets?category=caf%C3%A9#%C3%A9t%C3%A9");
 });
