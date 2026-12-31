@@ -19,7 +19,7 @@ const hash = source => createHash("sha256").update(source).digest("hex");
 const target = new URL("../scripts/serve-live-dashboard.mjs", import.meta.url);
 const files = ["dashboard-loader.mjs", "dashboard-hook.mjs", "public-status.mjs"];
 const guard = "    if (!requireAuthentication(request, response)) return;";
-const home = "      response.end(liveDashboardHtml());";
+const home = "      response.end(liveDashboardHtml({ theme }));";
 const moduleURL = new URL("../ops/auth-renewal/public-status.mjs", import.meta.url).href;
 function raw(changes = {}) {
   return { schemaVersion: 1, checkedAt: iso(NOW), strategyId: ID,
@@ -123,7 +123,7 @@ test("hook verifies exact source hash and makes only two single replacements aft
   const transformed = transformDashboardSource(source, { dashboardSourceHash: hash(source), publicStatusURL: moduleURL });
   assert.equal(transformed.slice(0, source.indexOf(guard) + guard.length), source.slice(0, source.indexOf(guard) + guard.length));
   assert.equal(transformed.match(/\/api\/buy-authorization-status/g).length, 1);
-  assert.equal(transformed.match(/withAuthorizationBanner\(liveDashboardHtml\(\)\)/g).length, 1);
+  assert.equal(transformed.match(/withAuthorizationBanner\(liveDashboardHtml\(\{ theme \}\)\)/g).length, 1);
   const tail = source.slice(source.indexOf(home) + home.length);
   assert.ok(transformed.endsWith(tail));
   assert.throws(() => transformDashboardSource(source + "\n", { dashboardSourceHash: hash(source), publicStatusURL: moduleURL }), /hash/i);
@@ -199,6 +199,7 @@ test("child-process HTTP fixture preserves auth and status API without a home ba
 import { marker } from "../src/btc-radar-html.mjs";
 import { dashboardAuthConfig, dashboardRequestAuthorized } from ${JSON.stringify(authURL)};
 const config = dashboardAuthConfig({DASHBOARD_USERNAME:"fixture",DASHBOARD_PASSWORD:"not-a-real-secret"});
+const theme = "light";
 const liveDashboardHtml = () => "<html><body><main>Home</main></body></html>";
 function requireAuthentication(request, response) {
   if (dashboardRequestAuthorized(request, config)) return true;

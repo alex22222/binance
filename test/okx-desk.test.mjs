@@ -86,6 +86,32 @@ test("the page record is the structured store, refreshed from a newer log", asyn
   await rm(directory, { recursive: true, force: true });
 });
 
+test("a missing live log does not overwrite saved desk shifts with the fixture", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "okx-desk-fallback-"));
+  try {
+    const real = parseOkxDeskLedger(await fixture());
+    real.source = { kind: "copy", label: "服务器上的影子日志副本", readAt: "2026-11-20T00:00:00.000Z" };
+    real.shifts = real.shifts.map((item, index) => (
+      index === real.shifts.length - 1 ? { ...item, id: "2026-11-20T21:00" } : item
+    ));
+    await syncOkxDeskStore(real, { stateDir: directory });
+    const fallback = await loadOkxDeskLedger({
+      ledgerPath: join(directory, "missing.md"),
+      reportsDir: directory
+    });
+    assert.equal(fallback.source.kind, "fixture");
+    assert.equal(fallback.source.fallback, true);
+    const restored = await syncOkxDeskStore(fallback, { stateDir: directory });
+    assert.equal(restored.source.store, "saved");
+    assert.equal(restored.shifts.at(-1).id, "2026-11-20T21:00");
+    const stored = JSON.parse(await readFile(join(directory, "okx-desk", "shifts.json"), "utf8"));
+    assert.equal(stored.source.kind, "copy");
+    assert.equal(stored.shifts.at(-1).id, "2026-11-20T21:00");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("daily report shadow sentences stay quotes and skip unrelated desk words", () => {
   const sentences = shadowSentences("我的关注点：OKX 影子账户继续只观察、不下真单。先看 75,000 能否守住。\n- 关注点：和你的多角色交易台思路一致。");
   assert.deepEqual(sentences, ["我的关注点：OKX 影子账户继续只观察、不下真单。"]);
