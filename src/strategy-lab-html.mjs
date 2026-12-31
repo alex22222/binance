@@ -343,7 +343,7 @@ export function strategyLabHtml({ theme = "light" } = {}) {
       // Fallback only for this tab; do not rewrite shared evidence used by 每日记录.
       const shown = choices.some(([id]) => id === evidence) ? evidence : choices[0][0];
       const head = el("div", "analysis-head"), tabs = el("div", "evidence-tabs"); tabs.setAttribute("aria-label", "表现证据来源");
-      for (const [id, label] of choices) { const item = button(label, "", () => { evidence = id; renderDossier(); }); item.setAttribute("aria-pressed", String(id === shown)); tabs.append(item); } head.append(tabs); parent.append(head);
+      for (const [id, label] of choices) { const item = button(label, "", () => { if (id === shown) return; evidence = id; renderDossier(); }); item.setAttribute("aria-pressed", String(id === shown)); tabs.append(item); } head.append(tabs); parent.append(head);
       const omitted = [["history", "历史模拟"], ["shadow", "Shadow"]].filter(([id]) => !choices.some(([choice]) => choice === id)).map(([, label]) => label);
       if (omitted.length) parent.append(el("p", "note", omitted.join("、") + "不适用于这个周期，不在这里展示。"));
       ({ live: renderLive, paper: renderPaper, history: renderHistory, shadow: renderShadow })[shown](parent, strategy);
