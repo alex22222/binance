@@ -18,8 +18,8 @@ async function handler(t) {
   } finally {
     process.env = original;
   }
-  return async ({ basic, form, cookie } = {}) => {
-    const headers = { cookie };
+  return async ({ forwarded, basic, form, cookie } = {}) => {
+    const headers = { cookie, ...forwarded };
     if (basic) headers.authorization = "Basic " + Buffer.from(config.username + ":" + basic).toString("base64");
     if (form) headers["content-type"] = "application/x-www-form-urlencoded";
     const request = {
@@ -35,6 +35,36 @@ async function handler(t) {
     return response;
   };
 }
+
+test("the verified last hop isolates clients and keeps Basic and form failures together", async t => {
+  const send = await handler(t);
+  const original = process.env;
+  process.env = { DASHBOARD_EXCLUSIVE_PROXY_IP: "127.0.0.1" };
+  t.after(() => { process.env = original; });
+  const via = (ip, prefix = "") => ({ "x-forwarded-proto": "https", "x-real-ip": ip, "x-forwarded-for": prefix + ip });
+  const a = "192.0.2.1", b = "192.0.2.2";
+  for (let i = 0; i < 7; i++) {
+    assert.equal((await send({ forwarded: via(a, "198.51.100." + i + ", "), basic: "invalid" })).status, 303);
+    assert.equal((await send({ forwarded: via(b), form: "invalid" })).status, 401);
+  }
+  assert.equal((await send({ forwarded: via(b), basic: "fixture-password" })).status, 200);
+  assert.equal((await send({ forwarded: via(a), form: "invalid" })).status, 429);
+  assert.equal((await send({ forwarded: via(b), form: "invalid" })).status, 401);
+  assert.equal((await send({ forwarded: via(b), form: "fixture-password" })).status, 303);
+  assert.equal((await send({ forwarded: via(a, b + ", "), basic: "fixture-password" })).status, 429);
+});
+
+test("a direct loopback caller cannot split its limit with proxy-shaped headers", async t => {
+  const send = await handler(t);
+  const original = process.env;
+  process.env = {};
+  t.after(() => { process.env = original; });
+  for (let i = 1; i <= 8; i++) {
+    const ip = "192.0.2." + i;
+    const forwarded = { "x-real-ip": ip, "x-forwarded-for": ip, "x-forwarded-proto": "https" };
+    assert.equal((await send({ forwarded, form: "invalid" })).status, i === 8 ? 429 : 401);
+  }
+});
 
 test("Basic and form credentials share a limit without locking out valid sessions", async t => {
   const send = await handler(t);

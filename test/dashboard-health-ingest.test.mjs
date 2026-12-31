@@ -99,8 +99,15 @@ if (auth.healthIngestGate) {
     assert.equal(blocked.status, 429);
     assert.equal(blocked.headers["Retry-After"], "900");
     const signedOut = { cookie: "dashboard_session=signed-out" };
+    for (const method of ["POST", "DELETE"]) {
+      for (const headers of [signedOut, { ...signedOut, ...basic }, { ...signedOut, authorization: "Bearer wrong" }]) {
+        assert.equal((await send(method, path, headers, record)).status, 401);
+      }
+    }
     assert.equal((await send("POST", path, { ...signedOut, ...bearer }, record)).status, 200);
-    assert.equal((await send("DELETE", path, bearer, { date })).status, 200);
+    const removed = await send("DELETE", path, { ...signedOut, ...bearer }, { date });
+    assert.equal(removed.status, 200);
+    assert.equal(JSON.parse(removed.body).deleted, 1);
     assert.equal((await send("GET", path, basic)).status, 429);
     assert.equal((await send("GET", path, session)).status, 200);
   });
