@@ -17,13 +17,14 @@ export function dashboardStrongSignals(data, nowMs = Date.now()) {
   }).sort((a, b) => data.signals[b].trend15mPct / data.signals[b].atr15Pct - data.signals[a].trend15mPct / data.signals[a].atr15Pct);
 }
 
-export function liveDashboardHtml({ safety } = {}) {
+export function liveDashboardHtml({ safety, theme = "light" } = {}) {
+  const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN"${themeAttr}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light dark">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <title>币安执行 · HQ Capital</title>
   <style>${SITE_CSS}${SAFETY_CSS}
@@ -319,7 +320,7 @@ export function liveDashboardHtml({ safety } = {}) {
   </style>
 </head>
 <body>
-  ${siteHeader("/", `<div class="badges"><span class="badge market-index-badge" id="marketIndexStatus"><span>纳斯达克</span><strong id="nasdaqIndex">—</strong></span><span class="badge" id="walletStatus" aria-live="polite"><span class="dot"></span><span>钱包 未检测</span></span><span class="badge" id="mode"><span class="dot"></span><span></span></span><span class="badge" id="health"><span class="dot"></span><span></span></span><div class="control-actions"><button class="control-button" id="autoApprovalToggle" type="button" role="switch" aria-checked="false">自动审批：关</button><button class="control-button stop" id="stopButton" type="button">停机</button><button class="control-button resume" id="resumeButton" type="button" hidden>恢复</button></div></div>`)}
+  ${siteHeader("/", `<div class="badges"><span class="badge market-index-badge" id="marketIndexStatus"><span>纳斯达克</span><strong id="nasdaqIndex">—</strong></span><span class="badge" id="walletStatus" aria-live="polite"><span class="dot"></span><span>钱包 未检测</span></span><span class="badge" id="mode"><span class="dot"></span><span></span></span><span class="badge" id="health"><span class="dot"></span><span></span></span><div class="control-actions"><button class="control-button" id="autoApprovalToggle" type="button" role="switch" aria-checked="false">自动审批：关</button><button class="control-button stop" id="stopButton" type="button">停机</button><button class="control-button resume" id="resumeButton" type="button" hidden>恢复</button></div></div>`, { theme, returnTo: "/dashboard?view=execution" })}
   <main class="shell">
     <div class="page-intro" id="execution-status"><h1>币安执行</h1><p>账户概况 · 实时信号 · 执行监控</p></div>
     ${safetyStatusHtml(safety)}

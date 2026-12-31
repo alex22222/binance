@@ -72,6 +72,7 @@ test("favorites view leads with the watchlist and keeps a BTC score strip", () =
   assert.match(html, /aria-current="page">收藏日报</);
   assert.match(html, /打开 BTC 决策/);
   assert.match(html, /sort=7d|aria-current="true">7 日/);
+  assert.match(html, /next=%2Fcrypto%3Fview%3Dfavorites%26sort%3D7d/);
   assert.doesNotMatch(html, /id="btc-overview"/);
 });
 

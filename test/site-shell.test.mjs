@@ -132,6 +132,20 @@ test("every dashboard page uses the shared shell with the right section highligh
   assert.match(strategyLabHtml(), /<title>策略研究 · HQ Capital/);
 });
 
+test("live-served pages apply the theme cookie and keep query strings on toggle", () => {
+  assert.match(strategyLabHtml({ theme: "dark" }), /<html lang="zh-CN" data-theme="dark">/);
+  assert.match(liveDashboardHtml({ theme: "dark" }), /<html lang="zh-CN" data-theme="dark">/);
+  assert.match(liveDashboardHtml(), /next=%2Fdashboard%3Fview%3Dexecution/);
+  assert.match(tradeReviewHtml({ nonce: "n", theme: "dark", returnTo: "/reviews?period=7d" }), /data-theme="dark"/);
+  assert.match(tradeReviewHtml({ nonce: "n", returnTo: "/reviews?period=7d" }), /next=%2Freviews%3Fperiod%3D7d/);
+  assert.match(btcRadarHtml({ nonce: "n", theme: "dark" }), /data-theme="dark"/);
+  assert.match(btcRadarHtml({ nonce: "n" }), /next=%2Fbtc-radar%3Fview%3Ddetail/);
+  assert.match(weeklyResearchHtml({ report: null, history: [], lastCompleteId: null }, { theme: "dark", returnTo: "/weekly-strategy?week=2026-09-07" }), /data-theme="dark"/);
+  assert.match(weeklyResearchHtml({ report: null, history: [], lastCompleteId: null }, { returnTo: "/weekly-strategy?week=2026-09-07" }), /next=%2Fweekly-strategy%3Fweek%3D2026-09-07/);
+  assert.match(fundManagerHtml({ date: null, theme: "dark" }), /data-theme="dark"/);
+  assert.match(fundManagerHtml({ date: null }), /site-theme/);
+});
+
 test("every page keeps the same gear menu beside its own actions", () => {
   const menu = (html) => html.match(/<details class="site-group site-settings">[\s\S]*?<\/details>/)[0].replace(/href="\/api\/theme\?[^"]+"/, 'href="/api/theme"');
   const labels = (html) => [...menu(html).matchAll(/>([^<]+)</g)].map(([, label]) => label);

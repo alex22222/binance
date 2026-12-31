@@ -526,7 +526,7 @@ export async function handlePersonalAssetsRequest({ request, response, stateDir,
     if (new URL(request.url, "http://localhost").searchParams.get("view") === "execution") {
       const safety = await readDashboardSafety({ stateDir });
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
-      response.end(liveDashboardHtml({ safety }));
+      response.end(liveDashboardHtml({ safety, theme }));
       return true;
     }
     const nonce = randomBytes(16).toString("base64");
