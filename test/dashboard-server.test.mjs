@@ -90,6 +90,13 @@ test("dashboard records one exact approval without writing the bot state", async
     const strategyPage = await fetch(`${origin}/strategies`);
     assert.equal(strategyPage.status, 200);
     assert.match(await strategyPage.text(), /id="strategyComparison"/);
+    const darkStrategy = await fetch(`${origin}/strategies`, { headers: { Cookie: "hq-theme=dark" } });
+    assert.match(await darkStrategy.text(), /data-theme="dark"/);
+    const darkExecution = await fetch(`${origin}/dashboard?view=execution`, { headers: { Cookie: "hq-theme=dark" } });
+    assert.equal(darkExecution.status, 200);
+    assert.match(await darkExecution.text(), /data-theme="dark"/);
+    const periodReview = await fetch(`${origin}/reviews?period=7d`);
+    assert.match(await periodReview.text(), /next=%2Freviews%3Fperiod%3D7d/);
 
     const researchResponse = await fetch(`${origin}/api/strategy-research`);
     assert.equal(researchResponse.status, 200);

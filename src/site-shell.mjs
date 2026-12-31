@@ -51,8 +51,7 @@ function themeToggleControl(theme, returnTo) {
 
 // `actions` is page-owned trusted markup shown on the right of the bar.
 // Pass `theme` so the toggle can offer the opposite mode; default light.
-// `themeControl: false` hides the toggle on pages that cannot apply the cookie yet
-// (Live dashboard still renders strategy/fund-manager without reading hq-theme).
+// `themeControl: false` hides the toggle when a page cannot apply the cookie.
 const SITE_SETTINGS = (theme, returnTo, themeControl) => `<details class="site-group site-settings"><summary>设置</summary><div class="site-submenu">${themeControl ? themeToggleControl(theme, returnTo) : ""}<a href="/assets?settings=refresh-schedule">资产自动更新</a><a href="/assets?settings=statement-passwords">结单密码</a><a href="/assets">资产导入、同步与备份</a></div></details>`;
 
 export function siteHeader(active, actions = "", { theme = "light", returnTo, themeControl = true } = {}) {

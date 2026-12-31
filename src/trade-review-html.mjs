@@ -3,13 +3,14 @@ import { SITE_CSS, siteHeader } from "./site-shell.mjs";
 // Review page: what the account did over a period, why the active strategy
 // holds what it holds, every completed live trade, and what went wrong in
 // execution. Data comes from /api/review (src/trade-review-overview.mjs).
-export function tradeReviewHtml({ nonce = "" } = {}) {
+export function tradeReviewHtml({ nonce = "", theme = "light", returnTo = "/reviews" } = {}) {
+  const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN"${themeAttr}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>交易复盘 · Agentic Wallet</title>
 <style>
@@ -65,7 +66,7 @@ tr.picked td{background:var(--brand-soft)}
 </style>
 </head>
 <body>
-${siteHeader("/reviews")}
+${siteHeader("/reviews", "", { theme, returnTo })}
 <main class="wrap">
   <header class="top">
     <div class="top-left">

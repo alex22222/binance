@@ -11,7 +11,7 @@ export function transformDashboardSource(source, { dashboardSourceHash, publicSt
     throw new Error("Dashboard source hash mismatch");
   }
   const guard = "    if (!requireAuthentication(request, response)) return;";
-  const home = "      response.end(liveDashboardHtml());";
+  const home = "      response.end(liveDashboardHtml({ theme }));";
   if (source.split(guard).length !== 2 || source.split(home).length !== 2 || source.indexOf(guard) > source.indexOf(home)) {
     throw new Error("Dashboard injection anchors must each occur once in order");
   }
@@ -27,7 +27,7 @@ export function transformDashboardSource(source, { dashboardSourceHash, publicSt
       response.writeHead(200, headers);
       response.end(JSON.stringify(await authorizationStatusModule.readPublicStatus()));
       return;
-    }`).replace(home, "      response.end(authorizationStatusModule.withAuthorizationBanner(liveDashboardHtml()));");
+    }`).replace(home, "      response.end(authorizationStatusModule.withAuthorizationBanner(liveDashboardHtml({ theme })));");
 }
 
 export async function load(url, context, nextLoad) {

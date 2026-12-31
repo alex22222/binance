@@ -5,13 +5,14 @@ import { SITE_CSS, siteHeader } from "./site-shell.mjs";
 // /api/btc-radar, written every four hours by scripts/run-btc-radar.mjs.
 // Dragging the stop or take-profit only previews scenarios on this page; the
 // server holds a read-only OKX key and nothing here changes the OKX bot.
-export function btcRadarHtml({ nonce }) {
+export function btcRadarHtml({ nonce, theme = "light", returnTo = "/btc-radar?view=detail" } = {}) {
+  const themeAttr = theme === "dark" ? ' data-theme="dark"' : "";
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN"${themeAttr}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>BTC 风控雷达 · Agentic Wallet</title>
 <style>
@@ -174,7 +175,7 @@ summary:focus-visible{outline:2px solid var(--brand);outline-offset:3px;border-r
 </style>
 </head>
 <body>
-${siteHeader("/btc-radar")}
+${siteHeader("/btc-radar", "", { theme, returnTo })}
 <main class="wrap">
   <header class="top">
     <div><p class="eyebrow">BTC / READ-ONLY RADAR</p><h1>BTC 风控雷达</h1><p class="subtitle">市场背景与评分 · 分数与真实价格 · 长期环境 · 账户暴露</p></div>
