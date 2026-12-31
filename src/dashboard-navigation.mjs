@@ -14,6 +14,7 @@ const parameters = {
   "/btc-radar": { view: /^detail$/ }, "/crypto": { view: /^(btc|favorites)$/, sort: /^(24h|7d|name)$/ },
   "/crypto/desk": { shift: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/ }, "/agentic-wallet/okx": {}, "/gmgn": {}
 };
+const expenseParameters = { category: /^(AI 与数字订阅)?$/, edit: /^[a-z0-9-]{1,48}$/, saved: /^1$/ };
 export function dashboardDocumentPath(value) {
   try { return Object.hasOwn(parameters, new URL(value, "http://localhost").pathname.replace(/\/$/, "") || "/"); } catch { return false; }
 }
@@ -22,10 +23,14 @@ export function safeDashboardReturn(value) {
   try {
     const url = new URL(value, "http://localhost"), path = url.pathname.replace(/\/$/, "") || "/";
     if (!Object.hasOwn(parameters, path) || url.origin !== "http://localhost" || /%|\.\./.test(value.split(/[?#]/)[0])) return "/";
+    const expenses = path === "/assets" && url.searchParams.get("settings") === "fixed-expenses";
     const keys = [...url.searchParams.keys()];
-    if (new Set(keys).size !== keys.length || keys.some(key => !parameters[path][key]?.test(url.searchParams.get(key)))) return "/";
+    if (new Set(keys).size !== keys.length) return "/";
+    for (const [key, value] of url.searchParams) {
+      if (!parameters[path][key]?.test(value) && !(expenses && expenseParameters[key]?.test(value))) return "/";
+    }
     if (url.hash && !/^#[A-Za-z0-9_-]{1,100}$/.test(url.hash)) return "/";
-    return url.pathname + url.search + url.hash;
+    return path + url.search + url.hash;
   } catch { return "/"; }
 }
 export function dashboardLoginLocation(value) {

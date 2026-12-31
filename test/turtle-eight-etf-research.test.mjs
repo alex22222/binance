@@ -43,6 +43,17 @@ test("one strongest position, deterministic ties, no same-day reentry and fee-in
   for (const t of result.trades.filter(t => t.side === "SELL")) assert.equal(result.trades.some(b => b.side === "BUY" && b.date === t.date), false);
 });
 
+test("entry and resize buys charge the purchased notional plus gas within the budget", () => {
+  const result = runTurtleResearch(fixture(), { ...settings, rule: "SPY_HOLD", policy: "VOL5_MONTHLY_CAP50" });
+  const buys = result.trades.filter(t => t.side === "BUY");
+  assert.ok(buys.some(t => t.reason === "ENTRY") && buys.some(t => t.reason === "RESIZE"));
+  for (const trade of buys) {
+    const notional = trade.price * trade.quantity;
+    assert.ok(Math.abs(trade.fee - (notional * settings.cost / 200 + turtleResearchSpec.gasPerOrder)) < 1e-9, trade.reason);
+    assert.ok(Math.abs(trade.budget - notional - trade.fee) < 1e-9);
+  }
+});
+
 test("gap through 2N fills at open, never at the better stop price", () => {
   const data = fixture();
   for (const bars of Object.values(data)) { bars[70] = { ...bars[70], open: 80, high: 81, low: 79, close: 80 }; }

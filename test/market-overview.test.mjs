@@ -293,3 +293,96 @@ test("an overnight futures session counts once with or without a live tail past 
     assert.ok(Math.abs(oil.change5d - (360 / 355 - 1) * 100) < 1e-9);
   }
 });
+
+const sundayOpen = Date.parse("2026-11-08T23:00:00Z") / 1000;
+function oilSession(start, quote, bars) {
+  return body => {
+    const row = body.chart.result[0];
+    row.meta.currentTradingPeriod.regular = { start, end: start + 23 * 3600 };
+    row.meta.regularMarketTime = quote;
+    row.meta.regularMarketPrice = 361;
+    for (const [time, price] of bars) {
+      row.timestamp.push(time);
+      row.indicators.quote[0].close.push(price);
+    }
+    return body;
+  };
+}
+
+test("a Sunday label before the evening open belongs to the overnight session", async () => {
+  const quote = sundayOpen + 16 * 3600;
+  const report = await collectMarketOverview({ now: quote * 1000, fetchImpl: responses({
+    "CL=F": oilSession(sundayOpen, quote, [[sundayOpen - 3600, 360], [quote, 361]])
+  }) });
+  const oil = report.macroAssets.find(row => row.symbol === "CL=F");
+  assert.equal(oil.tailRowsIgnored, 1);
+  assert.equal(oil.intraday, true);
+  assert.equal(oil.status, "OK");
+  assert.equal(oil.history.at(-1).close, 360);
+  const early = sundayOpen - 3600;
+  const beforeOpen = await collectMarketOverview({ now: early * 1000, fetchImpl: responses({
+    "CL=F": oilSession(sundayOpen, early, [[early, 360]])
+  }) });
+  assert.equal(beforeOpen.macroAssets.find(row => row.symbol === "CL=F").intraday, false);
+});
+
+for (const rolled of [false, true]) {
+  test(`overnight returns stay synchronized after ${rolled ? "period rollover" : "a late close"} with or without a tail`, async () => {
+    const start = rolled ? sundayOpen + 86400 : sundayOpen;
+    const quote = sundayOpen + 23 * 3600 + 300;
+    const report = await collectMarketOverview({ now: quote * 1000, fetchImpl: responses({
+      "CL=F": oilSession(start, quote, [[sundayOpen, 360], [quote, 361]]),
+      "BZ=F": oilSession(start, quote, [[sundayOpen, 360]])
+    }) });
+    assert.equal(report.macroAssets.find(row => row.symbol === "BZ=F").returnsSynchronized, true);
+    for (const oil of report.macroAssets.filter(row => row.group === "commodities")) {
+      assert.equal(oil.history.length, 261);
+      assert.equal(oil.intraday, false);
+      assert.equal(oil.status, "OK");
+      assert.equal(oil.returnsAsOf, new Date(sundayOpen * 1000).toISOString());
+      assert.equal(oil.asOf, new Date(quote * 1000).toISOString());
+      assert.equal(oil.price, 361);
+      for (const days of [1, 5, 20]) assert.ok(Math.abs(oil[`change${days}d`] - (360 / (360 - days) - 1) * 100) < 1e-9);
+    }
+  });
+}
+
+test("the next evening open is distinct from the previous close on the same New York date", async () => {
+  const start = sundayOpen + 86400, quote = start + 300, previous = [start - 3600, 360];
+  const report = await collectMarketOverview({ now: quote * 1000, fetchImpl: responses({
+    "CL=F": oilSession(start, quote, [previous, [start, 361]]),
+    "BZ=F": oilSession(start, quote, [previous])
+  }) });
+  const oil = report.macroAssets.find(row => row.symbol === "CL=F");
+  assert.equal(oil.history.length, 262);
+  assert.equal(oil.tailRowsIgnored, 0);
+  assert.ok(Math.abs(oil.change1d - (361 / 360 - 1) * 100) < 1e-9);
+  const lagging = report.macroAssets.find(row => row.symbol === "BZ=F");
+  assert.equal(lagging.returnsSynchronized, false);
+  assert.equal(lagging.change1d, null);
+});
+
+test("a cross-midnight close before the next open cannot displace the new session", async () => {
+  const start = sundayOpen + 86400, quote = start + 300;
+  const report = await collectMarketOverview({ now: quote * 1000, fetchImpl: responses({
+    "CL=F": oilSession(start, quote, [[sundayOpen - 3600, 360], [start - 3600, 360.5], [start, 361]])
+  }) });
+  const oil = report.macroAssets.find(row => row.symbol === "CL=F");
+  assert.equal(oil.status, "OK");
+  assert.deepEqual(oil.history.slice(-3).map(bar => bar.close), [359, 360, 361]);
+  assert.equal(oil.tailRowsIgnored, 1);
+  assert.equal(oil.returnsAsOf, new Date(start * 1000).toISOString());
+});
+
+test("a daytime futures quote cannot relabel a pre-open bar as current", async () => {
+  const now = Date.parse("2026-11-06T16:00:00Z");
+  const report = await collectMarketOverview({ now, fetchImpl: responses({ "CL=F": body => {
+    const row = body.chart.result[0];
+    row.timestamp[row.timestamp.length - 1] -= 3600;
+    row.meta.regularMarketTime = now / 1000;
+    return body;
+  } }) });
+  const oil = report.macroAssets.find(row => row.symbol === "CL=F");
+  assert.equal(oil.returnsSynchronized, false);
+  assert.equal(oil.change5d, null);
+});

@@ -29,6 +29,7 @@ const isFuture = asset => ["CL=F", "BZ=F"].includes(asset.symbol);
 const isIndex = asset => ["^VIX", "^TNX"].includes(asset.symbol);
 const priceBasis = asset => asset.symbol === "BTC-USD" || isIndex(asset) || isFuture(asset) ? "price_return" : "adjusted_total_return";
 const dateFormats = Object.fromEntries(["UTC", "America/New_York", "America/Chicago"].map(timeZone => [timeZone, new Intl.DateTimeFormat("en-CA", { timeZone })]));
+const futuresClock = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", timeStyle: "medium", hourCycle: "h23" });
 const localDate = (time, timeZone) => dateFormats[timeZone].format(new Date(time));
 const sourceNote = asset => asset.symbol === "^TNX" ? "Yahoo ^TNX 收益率报价，数值单位为百分比；收益率变动按基点展示，不是债券投资回报。"
   : isFuture(asset) ? "Yahoo 原油近月连续期货，单位美元/桶；不是现货或 USO ETF，换月可能影响涨跌。"
@@ -91,30 +92,43 @@ function parseChart(body, asset, fetched) {
   const adjusted = row.indicators?.adjclose?.[0]?.adjclose;
   if (!Array.isArray(stamps) || stamps.length < 2 || stamps.length > 1000 || !Array.isArray(quotes) || quotes.length !== stamps.length
     || (!crypto && !index && !future && (!Array.isArray(adjusted) || adjusted.length !== stamps.length))) throw new Error("Yahoo 日线或复权字段缺失");
-  // Yahoo may append a live quote after the same session's labelled futures bar.
-  // A session can cross midnight and its closing quote can arrive after the close.
-  const inSession = stamp => stamp >= period.start && stamp <= period.end;
-  const sameLocalDay = timestamp(stamps.at(-1)) && timestamp(stamps.at(-2))
-    && localDate(stamps.at(-2) * 1000, zone) === localDate(stamps.at(-1) * 1000, zone);
-  const tailRowsIgnored = future && stamps.length > 2 && timestamp(stamps.at(-1)) && timestamp(stamps.at(-2))
-    && stamps.at(-1) > stamps.at(-2) && stamps.at(-1) * 1000 <= now
-    && ((inSession(stamps.at(-2)) && inSession(stamps.at(-1))) || sameLocalDay) ? 1 : 0;
-  let previous = -Infinity, previousDate = "";
-  const dailyStamps = tailRowsIgnored ? stamps.slice(0, -1) : stamps;
-  const history = dailyStamps.map((stamp, position) => {
-    if (!timestamp(stamp) || stamp <= previous || stamp * 1000 > now) throw new Error("Yahoo 日线存在未来、重复或乱序时点");
+  // Use the local opening time even after Yahoo rolls to the next overnight period.
+  // Sunday labels can precede the evening open and still belong to Monday's session.
+  const overnight = future && localDate(period.start * 1000, zone) !== localDate(period.end * 1000, zone);
+  const openingTime = overnight && futuresClock.format(period.start * 1000);
+  const sessionDate = stamp => {
     const date = localDate(stamp * 1000, zone);
-    if (date <= previousDate) throw new Error("Yahoo 日线交易日期重复或乱序");
-    previous = stamp; previousDate = date;
+    if (!overnight) return date;
+    const day = new Date(date);
+    if (day.getUTCDay() !== 0 && futuresClock.format(stamp * 1000) < openingTime) return date;
+    return new Date(day.getTime() + DAY).toISOString().slice(0, 10);
+  };
+  let previous = -Infinity, previousDate = "", tailRowsIgnored = 0;
+  const history = [];
+  for (const [position, stamp] of stamps.entries()) {
+    if (!timestamp(stamp) || stamp <= previous || stamp * 1000 > now) throw new Error("Yahoo 日线存在未来、重复或乱序时点");
+    const date = sessionDate(stamp);
     const raw = quotes[position], close = crypto || index || future ? raw : adjusted[position];
     if ((raw !== null && !positive(raw)) || (close !== null && !positive(close))) throw new Error("Yahoo 日线包含无效数值");
-    return { time: new Date(stamp * 1000).toISOString(), close: raw === null || close === null ? null : close };
-  });
-  if (observed < dailyStamps.at(-1) * 1000 - 300_000) throw new Error("Yahoo 最新报价与日线时点不匹配");
+    // A cross-midnight tail can precede the next open. Other historical duplicates remain invalid.
+    if (future && date === previousDate && (position === stamps.length - 1 ||
+      (overnight && localDate(previous * 1000, zone) !== localDate(stamp * 1000, zone)))) {
+      previous = stamp;
+      tailRowsIgnored++;
+      continue;
+    }
+    if (date <= previousDate) throw new Error("Yahoo 日线交易日期重复或乱序");
+    previous = stamp; previousDate = date;
+    history.push({ time: new Date(stamp * 1000).toISOString(), close: raw === null || close === null ? null : close });
+  }
+  if (history.length < 2) throw new Error("Yahoo 日线交易日期重复或乱序");
   const latest = history.at(-1), lastTime = Date.parse(latest.time);
-  const currentBar = future ? inSession(dailyStamps.at(-1)) : localDate(lastTime, zone) === localDate(period.start * 1000, zone);
-  const returnsSynchronized = future && inSession(meta.regularMarketTime) ? currentBar : localDate(observed, zone) === localDate(lastTime, zone);
-  const intraday = crypto ? Math.floor(lastTime / DAY) * DAY + DAY > now : currentBar && now < period.end * 1000;
+  if (observed < lastTime - 300_000) throw new Error("Yahoo 最新报价与日线时点不匹配");
+  const inSession = stamp => stamp >= period.start && stamp <= period.end;
+  const currentBar = future && !overnight ? inSession(lastTime / 1000) : previousDate === sessionDate(period.start);
+  const returnsSynchronized = future && inSession(meta.regularMarketTime) ? currentBar : previousDate === sessionDate(meta.regularMarketTime);
+  const intraday = crypto ? Math.floor(lastTime / DAY) * DAY + DAY > now
+    : currentBar && now < period.end * 1000 && (!overnight || now >= period.start * 1000);
   const missingHistoryCount = history.filter(bar => bar.close === null).length;
   const recentMissing = history.slice(-21).some(bar => bar.close === null);
   const change = days => {
@@ -125,7 +139,7 @@ function parseChart(body, asset, fetched) {
   return { ...asset, ...yieldChanges, price: meta.regularMarketPrice, change1d: change(1), change5d: change(5), change20d: change(20),
     asOf: new Date(observed).toISOString(), fetchedAt: fetched.toISOString(), sourceUrl: sourceUrl(asset), status: !returnsSynchronized || recentMissing || history.length < 21 ? "PARTIAL" : "OK",
     error: !returnsSynchronized ? "最新报价与日线交易日期不同步，当前收益强弱暂不计算；模型仅保留已确认收盘历史" : recentMissing ? "近期收益窗口存在缺失日线，受影响收益未计算" : history.length < 21 ? "日线数量不足以计算 20 日收益" : null,
-    history, tailRowsIgnored, returnBasis: priceBasis(asset), sourceNote: sourceNote(asset) + (tailRowsIgnored ? " 接口末尾同交易日的盘中重复行不计为额外交易日；独立报价保留原时间。" : ""), returnsAsOf: latest.time, lastAttemptAt: fetched.toISOString(),
+    history, tailRowsIgnored, returnBasis: priceBasis(asset), sourceNote: sourceNote(asset) + (tailRowsIgnored ? " 同一交易时段的盘中重复行不计为额外交易日；独立报价保留原时间。" : ""), returnsAsOf: latest.time, lastAttemptAt: fetched.toISOString(),
     intraday, sessionState: session(meta, now, crypto), missingHistoryCount, returnsSynchronized, stale: false };
 }
 

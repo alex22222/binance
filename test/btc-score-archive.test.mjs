@@ -44,6 +44,36 @@ test("offline verification retains v2 evidence and rejects a different model or 
   } finally { await rm(root, { recursive: true }); }
 });
 
+test("verify reports intact files but exits unsuccessfully when score replay is blocked", async t => {
+  const root = await mkdtemp(join(tmpdir(), "btc-archive-test-"));
+  t.after(() => rm(root, { recursive: true }));
+  for (const problem of ["UNSUPPORTED_MODEL", "REPLAY_MISMATCH"]) {
+    const dir = join(root, problem), capture = capturedFixture("2026-01-01T12:00:00Z");
+    if (problem === "UNSUPPORTED_MODEL") capture.latest.modelVersion = "pressure-v3-trailing-percentiles";
+    else capture.latest.score += 1;
+    await sealArchive(dir, { capture });
+    const result = spawnSync(process.execPath, [archive, "verify", dir], { encoding: "utf8" });
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.integrity, true);
+    assert.equal(report.ok, false);
+    assert.ok(report.replay.problems.includes(problem));
+    assert.equal(result.status, 1);
+  }
+});
+
+test("a listed capture requires a score even when the manifest hashes match", async t => {
+  const root = await mkdtemp(join(tmpdir(), "btc-archive-test-"));
+  t.after(() => rm(root, { recursive: true }));
+  for (const [name, capture] of Object.entries({ missing: {}, empty: { latest: null }, invalid: null })) {
+    const dir = join(root, name);
+    await sealArchive(dir, { capture });
+    const result = await verifyArchive(dir);
+    assert.equal(result.integrity, true);
+    assert.equal(result.ok, false);
+    assert.equal(result.replay.status, "BLOCKED");
+  }
+});
+
 test("public export excludes account fields, rejects unknown sources and preserves unknown availability", () => {
   const value = publicExport({ btcMarket: { value: { price: 100, btc_closes: [100] }, fetchedAt: "2026-01-01T00:00Z" },
     dcaPositions: { value: { secret: "NEVER_COPY" } } }, { ts: "2026-01-01T00:00Z", price: 100, score: 50, factors: [], positions: [{ secret: "NEVER_COPY" }] });
@@ -58,10 +88,10 @@ test("public export excludes account fields, rejects unknown sources and preserv
 test("archive seal is exclusive and payload tampering fails hash verification", async () => {
   const root = await mkdtemp(join(tmpdir(), "btc-archive-test-")), dir = join(root, "capture");
   try {
-    await sealArchive(dir, { capture: { a: 1 }, test: [2] });
+    await sealArchive(dir, { supplementary: { a: 1 }, test: [2] });
     assert.equal((await verifyArchive(dir)).ok, true);
     await assert.rejects(sealArchive(dir, { capture: {} }), /EEXIST/);
-    await writeFile(join(dir, "capture.json"), "{}");
+    await writeFile(join(dir, "supplementary.json"), "{}");
     await assert.rejects(verifyArchive(dir), /Hash mismatch/);
   } finally { await rm(root, { recursive: true }); }
 });

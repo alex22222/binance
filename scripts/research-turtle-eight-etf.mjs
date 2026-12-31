@@ -77,6 +77,7 @@ export function runTurtleResearch(data, { rule, policy, cost, start, end, stopMo
   const { dates, series } = align(data), symbols = turtleResearchSpec.symbols;
   const features = Object.fromEntries(symbols.map(s => [s, turtleFeatures(series[s], priceMode !== "ADJUSTED")]));
   const rate = cost / 200, gas = turtleResearchSpec.gasPerOrder, capital = turtleResearchSpec.initialCapital;
+  const buyFee = budget => (budget - gas) / (1 + rate) * rate + gas;
   let cash = capital, positions = [], lastMonth = null;
   const trades = [], curve = [], rounds = [];
   const equity = (i, field, liquidation = false) => cash + positions.reduce((v, p) => {
@@ -101,7 +102,7 @@ export function runTurtleResearch(data, { rule, policy, cost, start, end, stopMo
   function buy(targets, i) {
     const target = equity(i, "open") * weight(targets, i) / targets.length;
     for (const symbol of targets) {
-      const fee = target * rate + gas;
+      const fee = buyFee(target);
       if (target <= fee || cash + 1e-9 < target) throw new Error("Insufficient research cash");
       const price = series[symbol][i].open, quantity = (target - fee) / price;
       const risk = features[symbol][i - 1].risk;
@@ -117,7 +118,7 @@ export function runTurtleResearch(data, { rule, policy, cost, start, end, stopMo
     // Sell differences first; buys then draw on that cash. Never reset the original stop.
     for (const p of [...positions].sort((a, b) => b.quantity * series[b.symbol][i].open - a.quantity * series[a.symbol][i].open)) {
       const price = series[p.symbol][i].open, difference = targetValue - p.quantity * price;
-      const value = Math.abs(difference), fee = value * rate + gas;
+      const value = Math.abs(difference), fee = difference < 0 ? value * rate + gas : buyFee(value);
       if (value <= fee) continue;
       if (difference < 0) {
         const quantity = value / price;

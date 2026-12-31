@@ -15,6 +15,30 @@ test("only explicit readonly paths, parameter values and safe fragments may surv
   assert.equal(dashboardLoginLocation("/assets?view=history"), "/login?next=%2Fassets%3Fview%3Dhistory");
 });
 
+test("login returns to the canonical document path with its safe query and fragment", () => {
+  for (const path of ["/strategies/", "/btc-radar/", "/btc-radar/?view=detail#chart"]) {
+    const canonical = path.replace(/\/(?=\?|$)/, "");
+    assert.equal(safeDashboardReturn(path), canonical);
+    assert.equal(dashboardLoginLocation(path), `/login?next=${encodeURIComponent(canonical)}`);
+  }
+});
+
+test("only fixed expense views accept their month form, edit links and save confirmation", () => {
+  const page = "/assets?settings=fixed-expenses&month=2026-12";
+  const category = encodeURIComponent("AI 与数字订阅");
+  for (const query of ["category=", "saved=1", "edit=subscription-1#expense-editor", `category=${category}#expense-breakdown`,
+    `category=${category.replace("%20", "+")}&edit=abc123`, `category=${category}&saved=1`]) {
+    const path = `${page}&${query}`;
+    assert.equal(safeDashboardReturn(path), path);
+  }
+  for (const query of ["saved=0", "edit=", "edit=../logout", "edit=" + "a".repeat(49), "edit=x&edit=y", "category=AI+other", "category=%0a", "action=payment"]) {
+    assert.equal(safeDashboardReturn(`${page}&${query}`), "/");
+  }
+  for (const query of ["edit=abc123", "saved=1", "category=", `category=${category}`]) {
+    assert.equal(safeDashboardReturn(`/assets?settings=refresh-schedule&${query}`), "/");
+  }
+});
+
 test("expired document sessions preserve readonly views; APIs, origins, logout marker and limiter stay protected", async t => {
   const dir = await mkdtemp(join(tmpdir(), "website-login-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -44,6 +68,13 @@ test("expired document sessions preserve readonly views; APIs, origins, logout m
   assert.equal(signed.headers.get("location"), "/assets?view=history");
   assert.match(signed.headers.get("set-cookie"), /Max-Age=43200/);
   const cookie = signed.headers.get("set-cookie").split(";")[0];
+  for (const path of ["/strategies/", "/btc-radar/", "/assets?settings=fixed-expenses&month=2026-12&category=&saved=1"]) {
+    const redirect = await request(path);
+    const next = new URL(redirect.headers.get("location"), origin).searchParams.get("next");
+    const destination = (await post(next)).headers.get("location");
+    assert.equal((await request(destination, { headers: { Cookie: cookie } })).status, 200, path);
+    assert.equal(destination, path.replace(/\/$/, ""));
+  }
   assert.equal((await request("/login?next=%2Fdashboard%3Fview%3Dexecution", { headers: { Cookie: cookie } })).headers.get("location"), "/dashboard?view=execution");
   assert.equal((await post("/assets?settings=logout")).headers.get("location"), "/");
   assert.equal((await post("/", "fixture-only-password", { Origin: "https://evil.test" })).status, 403);

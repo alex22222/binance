@@ -100,12 +100,13 @@ export async function sealArchive(directory, payloads) {
 export async function verifyArchive(directory) {
   const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
   if (manifest.schemaVersion !== 1 || !Object.keys(manifest.files || {}).length) throw Error("Invalid manifest");
+  let replay = null;
   for (const [filename, hash] of Object.entries(manifest.files)) {
     if (!/^[a-zA-Z0-9_-]+\.json$/.test(filename) || !validHash(hash)) throw Error("Invalid manifest entry");
-    if (sha(await readFile(join(directory, filename))) !== hash) throw Error(`Hash mismatch: ${filename}`);
+    const raw = await readFile(join(directory, filename));
+    if (sha(raw) !== hash) throw Error(`Hash mismatch: ${filename}`);
+    if (filename === "capture.json") replay = auditCapture(JSON.parse(raw) ?? {});
   }
-  const capture = manifest.files["capture.json"] ? JSON.parse(await readFile(join(directory, "capture.json"), "utf8")) : null;
-  const replay = capture?.latest ? auditCapture(capture) : null;
   return { ok: replay ? replay.replayPassed : true, integrity: true, replay, files: Object.keys(manifest.files).length };
 }
 
@@ -176,6 +177,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exitCode = 1;
   } else {
     if (!directory || command !== "verify") throw Error("Usage: archive.mjs verify LOCAL-directory");
-    console.log(json(await verifyArchive(resolve(directory))));
+    const result = await verifyArchive(resolve(directory));
+    console.log(json(result));
+    if (!result.ok) process.exitCode = 1;
   }
 }
