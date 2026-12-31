@@ -33,7 +33,7 @@ function stat(label, value, note = "") {
 }
 
 function positionCard(position, current, staleSources) {
-  const valid = current && !position.stale && !staleSources.some(({ key }) => key === sourceKey(position.source));
+  const valid = current && !position.stale && !staleSources.some(source => source?.key === sourceKey(position.source));
   const source = sourceName(position.source), direction = position.direction === "short" ? "做空" : position.direction === "long" ? "做多" : "方向未核实";
   const dca = position.source === "dca" || !position.source;
   const header = `${source} · ${direction}${Number.isFinite(position.lever) ? ` · ${number(position.lever)}x` : ""}`;
@@ -45,14 +45,15 @@ ${position.source === "account" ? "" : stat("策略总收益 · USDT", number(po
 ${position.stop_note ? `<p class="dc-note">${escape(position.stop_note)}</p>` : ""}${valid && position.risk_reason ? `<p class="dc-note">${escape(position.risk_reason)}</p>` : ""}</article>`;
 }
 
+function freshAt(stamp, now) {
+  const age = Number(now) - Date.parse(stamp);
+  return Number.isFinite(age) && age >= -60_000 && age <= 5 * 3_600_000;
+}
+
 function accountRiskSection(latest, current, now) {
   const account = latest.accountRisk;
   if (!account) return ""; // v2 DTOs have no accountRisk; keep their existing page unchanged.
-  const freshAt = stamp => {
-    const age = Number(now) - Date.parse(stamp);
-    return Number.isFinite(age) && age >= -60_000 && age <= 5 * 3_600_000;
-  };
-  const fresh = current && !account.stale && freshAt(account.fetchedAt)
+  const fresh = current && !account.stale && freshAt(account.fetchedAt, now)
     && !list(latest.data_status?.staleSources).some(source => source?.key === "accountRisk");
   const positions = list(account.positions).filter(row => row && typeof row === "object" && !Array.isArray(row));
   const incomplete = !fresh || account.complete !== true || !Array.isArray(account.positions)
@@ -61,7 +62,7 @@ function accountRiskSection(latest, current, now) {
   const limit = fresh && Number.isFinite(latest.score) && latest.score >= 0 && latest.score <= 100
     && [1, 3, 5].includes(account.limit) && account.spotOnly === (account.limit === 1) ? account.limit : null;
   const rows = positions.map(row => {
-    const valid = fresh && !row.stale && (row.fetchedAt === undefined || freshAt(row.fetchedAt));
+    const valid = fresh && !row.stale && (row.fetchedAt === undefined || freshAt(row.fetchedAt, now));
     const unit = row.sizeUnit === "contracts" ? "张" : row.sizeUnit === "base" ? "基础币" : "单位未核实";
     const coverage = valid && ["long", "short"].includes(row.direction) && ["base", "contracts"].includes(row.sizeUnit)
       && Number.isFinite(row.size) && row.size > 0 && Number.isFinite(row.stopSize) && row.stopSize >= 0 && row.stopSize <= row.size
@@ -82,16 +83,27 @@ ${list(account.errors).length ? `<ul class="dc-source-list">${account.errors.map
 <p class="dc-footnote">覆盖率仅核对已识别止损委托的数量，不保证触发或成交。未知单位、策略内部止损和失效来源不视为 100% 覆盖。</p></section>`;
 }
 
-function riskSection(latest, current) {
-  const positions = list(latest.positions || (latest.position ? [latest.position] : [])).slice(0, 100);
+function riskSection(latest, current, now) {
+  const positions = list(latest.positions || (latest.position ? [latest.position] : [])).filter(item => item && typeof item === "object" && !Array.isArray(item)).slice(0, 100);
   const staleSources = list(latest.data_status?.staleSources);
-  const incomplete = !current || positions.some((position) => position.stale) || staleSources.some(({ key }) => ["accountPositions", "gridPositions", "dcaPositions"].includes(key));
+  const positionKeys = ["accountPositions", "gridPositions", "dcaPositions"];
+  const incomplete = !current || positions.some((position) => position.stale) || staleSources.some(source => positionKeys.includes(source?.key));
   const configured = latest.data_status?.okxConfigured === true;
   const detailLink = '<a class="dc-text-link" href="/btc-radar?view=detail#account-risk">拖动预览与总资金设置 ↗</a>';
   if (!positions.length) {
-    const note = !configured ? "只读账户接入状态未核实，当前风险未核实。" : incomplete ? "持仓来源不完整或非最新，当前风险未核实。" : "本次快照未读取到 BTC 永续持仓，不代表其他币种空仓。";
-    return `<section class="dc-panel dc-risk-compact" id="btc-risk" aria-labelledby="btc-risk-title"><div class="dc-section-head"><div><p class="dc-eyebrow">持仓风险</p><h2 id="btc-risk-title">BTC 永续：本次无持仓</h2></div>${detailLink}</div>
-<p class="dc-note${incomplete || !configured ? " dc-warning-inline" : ""}">${note}</p>
+    const fetched = latest.data_status?.sourceFetchedAt;
+    const account = latest.accountRisk;
+    const legacy = latest.modelVersion === "pressure-v2-no-touch-probability";
+    const verifiedEmpty = configured && !incomplete && Array.isArray(latest.positions) && latest.positions.length === 0 && !latest.position
+      && Array.isArray(latest.data_status.staleSources) && staleSources.every(source => source?.key && source.key !== "accountRisk")
+      && !list(latest.data_status.sourceErrors).some(source => positionKeys.includes(source?.key) || source?.key === "accountRisk")
+      && ((legacy && fetched === undefined) || positionKeys.every(key => freshAt(fetched?.[key], now)))
+      && ((legacy && account === undefined) || (account?.complete === true && !account.stale && freshAt(account.fetchedAt, now)
+        && !list(account.errors).length && Array.isArray(account.positions)
+        && account.positions.every(row => row?.instId && !row.stale && row.instId !== "BTC-USDT-SWAP")));
+    const note = !configured ? "只读账户接入状态未核实，当前风险未核实。" : !verifiedEmpty ? "持仓来源不完整或非最新，当前风险未核实。" : "本次快照未读取到 BTC 永续持仓，不代表其他币种空仓。";
+    return `<section class="dc-panel dc-risk-compact" id="btc-risk" aria-labelledby="btc-risk-title"><div class="dc-section-head"><div><p class="dc-eyebrow">持仓风险</p><h2 id="btc-risk-title">BTC 永续：${verifiedEmpty ? "本次无持仓" : "持仓未核实"}</h2></div>${detailLink}</div>
+<p class="dc-note${!verifiedEmpty ? " dc-warning-inline" : ""}">${note}</p>
 <p class="dc-footnote">仅覆盖 BTC 普通永续、合约网格与马丁格尔；空白不代表所有账户无风险。</p></section>`;
   }
   const summary = !configured ? "只读账户接入状态未核实，当前风险未核实。" : incomplete ? "持仓来源不完整或非最新，当前风险未核实。" : `${positions.length} 笔 BTC 永续快照，按来源分别展示。`;
@@ -103,7 +115,7 @@ function riskSection(latest, current) {
 
 function trendSection(latest, current) {
   const trend = latest.trend;
-  const stale = !current || list(latest.data_status?.staleSources).some(({ key }) => key === "trend");
+  const stale = !current || list(latest.data_status?.staleSources).some(source => source?.key === "trend");
   return `<section class="dc-panel dc-trend" id="btc-trend" aria-labelledby="btc-trend-title"><div class="dc-section-head"><div><p class="dc-eyebrow">趋势观察</p><h2 id="btc-trend-title">${stale ? "历史趋势" : "慢趋势"}</h2></div><span class="dc-badge dc-${stale ? "unknown" : trend?.state === "LONG" ? "green" : trend?.state === "AVOID" ? "orange" : "unknown"}">${stale ? "当前趋势未核实" : escape(trendName(trend?.state))}</span></div>
 ${trend ? `<dl class="dc-stats">${stat(`日收盘 ${trend.date || "—"} · USDT`, number(trend.close))}${stat("200 日均线 · USDT", number(trend.average))}${stat("距均线", fraction(trend.distance))}${stat("状态开始", trend.since || "近 100 天内未切换", trend.previous ? `此前为${trendName(trend.previous)}` : "")}</dl><p class="dc-note">${stale ? `历史记录为${escape(trendName(trend.state))}，保留原日线日期。` : ""}按日收盘与 200 日均线的 ±${Number.isFinite(trend.band) ? number(trend.band * 100, 1) : "—"}% 缓冲区观察；回避环境不是做空信号。</p>` : '<p class="dc-empty">日线数据暂缺或不足 200 天，当前趋势未核实。</p>'}</section>`;
 }
@@ -207,13 +219,13 @@ export function digitalCurrencyHtml({ radar = {}, watch = {}, now = new Date(), 
   const returnTo = favoritesView ? `/crypto?view=favorites${sortQuery}` : "/crypto";
   const tabs = `<nav class="dc-tabs" aria-label="页面任务"><a href="/crypto"${favoritesView ? "" : ' aria-current="page"'}>BTC 决策</a><a href="/crypto?view=favorites${sortQuery}"${favoritesView ? ' aria-current="page"' : ""}>收藏日报</a><a href="/btc-radar?view=detail#account-risk">风险测算</a></nav>`;
   const hero = `<section class="dc-hero" id="btc-overview" aria-labelledby="btc-overview-title"><div><p class="dc-eyebrow">压力评分</p><strong class="dc-score">${current ? number(latest.score, 1) : "—"}</strong><p class="dc-score-unit">压力评分 / 100 · 非亏损概率</p></div><div><h2 id="btc-overview-title">${current ? escape(latest.level_name || "当前评分未核实") : "当前评估未核实"}</h2><p class="dc-summary">${!current && latest.summary ? "历史摘要：" : ""}${escape(latest.summary || "尚无有效的 BTC 评估结论。")}</p><p class="dc-stamp">评估 ${time(latest.ts)} · 北京时间</p></div><div class="dc-quote"><div><p class="dc-eyebrow">${current ? "快照现价" : "历史报价"} · USDT</p><p class="dc-price">${number(latest.price)}</p></div><p class="dc-stamp">与评估同一时点<br>不会因打开页面生成新行情</p></div></section>`;
-  const warnings = `${warning ? `<aside class="dc-warning" role="status"><strong>${warning[0]}</strong>${escape(warning[1])}</aside>` : ""}${staleSources.length ? `<aside class="dc-warning"><strong>部分来源沿用旧值</strong>${current ? "评分沿用生产评估返回的有效值；" : "当前结论已失效；"}以下来源保留原采集时间。<ul class="dc-source-list">${staleSources.map((source) => `<li>${escape(source.label || source.key)} · ${time(source.since)} 北京时间</li>`).join("")}</ul></aside>` : ""}`;
-  const btcBody = `<div class="dc-layout">${accountRiskSection(latest, current, now)}${riskSection(latest, current)}${trendSection(latest, current)}${factorSection(latest, current)}${historySection(radar, latest)}</div>
+  const warnings = `${warning ? `<aside class="dc-warning" role="status"><strong>${warning[0]}</strong>${escape(warning[1])}</aside>` : ""}${staleSources.length ? `<aside class="dc-warning"><strong>部分来源沿用旧值</strong>${current ? "评分沿用生产评估返回的有效值；" : "当前结论已失效；"}以下来源保留原采集时间。<ul class="dc-source-list">${staleSources.map((source) => `<li>${escape(source?.label || source?.key)} · ${time(source?.since)} 北京时间</li>`).join("")}</ul></aside>` : ""}`;
+  const btcBody = `<div class="dc-layout">${accountRiskSection(latest, current, now)}${riskSection(latest, current, now)}${trendSection(latest, current)}${factorSection(latest, current)}${historySection(radar, latest)}</div>
 <details class="dc-reference"><summary>BTC 模型与来源</summary><p class="dc-note">模型版本 ${escape(latest.modelVersion)}。页面只展示已保存的生产评估，不重算评分或账户风险。评分、慢趋势与账户风险分别观察；预测盘口为原始参考，不提供止盈止损概率。</p><div class="dc-sources">${list(latest.sources).filter(Array.isArray).slice(0, 16).map(sourceLink).join("") || '<span>来源链接暂缺</span>'}</div></details>`;
   const favorites = cryptoWatchSection(watch, { sort, path: "/crypto", view: favoritesView ? "favorites" : "" });
   const scoreStrip = `<div class="dc-score-strip"><div><p class="dc-eyebrow">BTC 决策摘要</p><strong>${current ? number(latest.score, 1) : "—"}</strong> <span class="dc-stamp">${current ? escape(latest.level_name || "当前评分未核实") : "当前评估未核实"} · ${time(latest.ts)}</span></div><a class="dc-text-link" href="/crypto">打开 BTC 决策</a></div>`;
   const pageBody = favoritesView
-    ? `${tabs}${scoreStrip}${favorites}`
+    ? `${tabs}${scoreStrip}${warnings}${favorites}`
     : `${tabs}<div class="dc-page-head"><div><p class="dc-eyebrow">数字资产</p><h1>BTC 与收藏</h1><p class="dc-lead">先看 BTC 压力与持仓，再用收藏日报扫盘。</p></div><nav class="dc-jumps" aria-label="页内分区"><a href="#btc-overview">BTC 概览</a><a href="#btc-risk">持仓风险</a><a href="#btc-trend">慢趋势</a><a href="#btc-factors">评分因子</a><a href="#btc-history">评分与走势</a><a href="/crypto?view=favorites${sortQuery}">收藏日报</a></nav></div>
 ${hero}${warnings}${btcBody}<div class="dc-separator" aria-hidden="true"></div>${favorites}`;
   return `<!doctype html><html lang="zh-CN"${themeAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>BTC 与收藏 · HQ Capital</title><style>${SITE_CSS}${DIGITAL_CURRENCY_CSS}${CRYPTO_WATCH_CSS}</style></head><body>${siteHeader("/crypto", "", { theme, returnTo })}<main class="digital-currency">

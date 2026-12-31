@@ -46,6 +46,14 @@ export function personalAssetsHtml({ nonce, theme = "light" } = {}) {
     document.documentElement.dataset.theme=theme;try{localStorage.setItem("hq-theme",theme);localStorage.setItem("assets-theme",theme);document.cookie="hq-theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"}catch{}
   }
   apply(saved || theme);
+  if (saved && saved !== theme) document.addEventListener("DOMContentLoaded", () => {
+    const link = document.querySelector(".site-actions a.site-theme");
+    if (!link) return;
+    const label = saved === "dark" ? "明亮模式" : "深色模式";
+    link.href = link.href.replace("set=" + saved, "set=" + theme);
+    link.setAttribute("aria-label", label);
+    link.lastChild.textContent = label;
+  });
 })()</script>
 <style>
 ${SITE_CSS}

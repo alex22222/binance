@@ -65,6 +65,54 @@ test("empty BTC perpetual risk collapses to one compact row", () => {
   assert.doesNotMatch(html, /暂无可展示的 BTC 持仓明细/);
 });
 
+test("an empty BTC list needs a current, configured and complete read before claiming no position", () => {
+  for (const change of [
+    input => { input.latest.data_status.okxConfigured = false; },
+    input => { input.freshness.expired = true; },
+    input => { input.status = "STALE"; },
+    input => { delete input.latest.positions; },
+    input => { delete input.latest.data_status.staleSources; },
+    input => { input.latest.data_status.sourceFetchedAt = { gridPositions: input.latest.ts }; },
+    input => { input.latest.accountRisk = { complete: false, positions: [] }; },
+    input => { input.latest.accountRisk = { complete: true, positions: [{ instId: "BTC-USDT-SWAP" }] }; },
+    ...["accountPositions", "gridPositions", "dcaPositions"].map(key => input => {
+      input.latest.data_status.staleSources.push({ key });
+    })
+  ]) {
+    const input = radar();
+    input.latest.positions = [];
+    change(input);
+    const html = digitalCurrencyHtml({ radar: input, watch: watch(), now: NOW });
+    assert.equal(html.match(/<h2 id="btc-risk-title">([^<]+)/)?.[1], "BTC 永续：持仓未核实");
+    assert.ok(!html.includes("本次无持仓"));
+  }
+});
+
+test("a current score cannot mask old or failed position reads", () => {
+  const input = radar();
+  const { latest } = input;
+  latest.modelVersion = "pressure-v3-trailing-percentiles";
+  latest.positions = [];
+  latest.data_status.sourceFetchedAt = { accountPositions: latest.ts, gridPositions: latest.ts, dcaPositions: latest.ts };
+  latest.accountRisk = { complete: true, fetchedAt: latest.ts, positions: [], errors: [] };
+  const title = data => digitalCurrencyHtml({ radar: data, now: NOW }).match(/<h2 id="btc-risk-title">([^<]+)/)?.[1];
+  assert.equal(title(input), "BTC 永续：本次无持仓");
+  for (const change of [
+    row => { delete row.data_status.sourceFetchedAt; },
+    row => { row.data_status.sourceFetchedAt.gridPositions = "2026-11-08T22:00:00Z"; },
+    row => { row.data_status.sourceErrors = [{ key: "dcaPositions" }]; },
+    row => { row.data_status.staleSources = [{ key: "accountRisk" }]; },
+    row => { row.accountRisk.errors = ["partial"]; },
+    row => { row.accountRisk.positions = [null]; },
+    row => { row.accountRisk.fetchedAt = null; },
+    row => { delete row.accountRisk; }
+  ]) {
+    const copy = structuredClone(input);
+    change(copy.latest);
+    assert.equal(title(copy), "BTC 永续：持仓未核实");
+  }
+});
+
 test("favorites view leads with the watchlist and keeps a BTC score strip", () => {
   const html = digitalCurrencyHtml({ radar: radar(), watch: watch(), now: NOW, view: "favorites", sort: "7d" });
   const body = html.slice(html.indexOf("<main"));
@@ -74,6 +122,20 @@ test("favorites view leads with the watchlist and keeps a BTC score strip", () =
   assert.match(html, /sort=7d|aria-current="true">7 日/);
   assert.match(html, /next=%2Fcrypto%3Fview%3Dfavorites%26sort%3D7d/);
   assert.doesNotMatch(html, /id="btc-overview"/);
+});
+
+test("favorites retain the score alongside the original time of a reused source", () => {
+  const input = radar();
+  input.latest.data_status.staleSources.push({ key: "fed", label: "<旧值>", since: "2026-11-08T23:00:00Z" });
+  const render = () => digitalCurrencyHtml({ radar: input, watch: watch(), now: NOW, view: "favorites" }).split("<main")[1].split('id="favorites"')[0];
+  const summary = render();
+  assert.match(summary, /63\.5/);
+  assert.match(summary, /部分来源沿用旧值/);
+  assert.match(summary, /&lt;旧值&gt; · 2026-11-09 07:00/);
+  input.freshness.expired = true;
+  const expired = render();
+  assert.match(expired, /评估已失效/);
+  assert.doesNotMatch(expired, /63\.5/);
 });
 
 test("v2 factors, trend and per-source BTC positions are displayed without new risk or score calculations", () => {
