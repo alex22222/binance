@@ -1,5 +1,6 @@
-import { readFile, readdir } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, open, readFile, readdir, rename, unlink } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Stage-1 OKX desk shadow log. The Obsidian file is the source of truth.
@@ -254,6 +255,7 @@ export async function loadOkxDeskLedger({
 } = {}) {
   let markdown = null;
   let kind = "unavailable";
+  let fallback = false;
   try {
     markdown = await readText(ledgerPath, "utf8");
     kind = ledgerPath === fixturePath ? "fixture" : ledgerPath === VAULT_LEDGER_PATH ? "vault" : "copy";
@@ -262,6 +264,7 @@ export async function loadOkxDeskLedger({
       try {
         markdown = await readText(fixturePath, "utf8");
         kind = "fixture";
+        fallback = true;
       } catch { kind = "unavailable"; }
     }
   }
@@ -271,6 +274,63 @@ export async function loadOkxDeskLedger({
   return {
     ...parsed,
     reports,
-    source: { kind, label, readAt: new Date().toISOString() }
+    source: { kind, label, readAt: new Date().toISOString(), ...(fallback ? { fallback: true } : {}) }
   };
+}
+
+export function deskStoreDocument(ledger) {
+  return {
+    schemaVersion: 1,
+    source: ledger.source,
+    capital: ledger.capital,
+    status: ledger.status,
+    shifts: ledger.shifts,
+    loose: ledger.loose,
+    reports: ledger.reports
+  };
+}
+
+async function readDeskStore(path, readText) {
+  const parsed = JSON.parse(await readText(path, "utf8"));
+  if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.shifts)) throw new Error("Invalid desk store");
+  return parsed;
+}
+
+async function writeDeskStore(path, document) {
+  await mkdir(dirname(path), { recursive: true });
+  const text = `${JSON.stringify(document)}\n`;
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  const file = await open(temporary, "wx", 0o600);
+  try {
+    try { await file.writeFile(text); } finally { await file.close(); }
+    await rename(temporary, path);
+  } catch (error) {
+    await unlink(temporary).catch(cleanup => { if (cleanup.code !== "ENOENT") throw cleanup; });
+    throw error;
+  }
+}
+
+export async function syncOkxDeskStore(ledger, { stateDir, readText = readFile } = {}) {
+  if (!stateDir) return ledger;
+  const path = join(stateDir, "okx-desk", "shifts.json");
+  const document = deskStoreDocument(ledger);
+  // A missing live log may fall back to the built-in fixture for display, but
+  // that sample must never replace the last real saved shifts.
+  const keepSaved = ledger.source.kind === "unavailable" || ledger.source.fallback === true;
+  if (keepSaved) {
+    try {
+      const stored = await readDeskStore(path, readText);
+      return { ...stored, source: { ...stored.source, store: "saved" } };
+    } catch {
+      return ledger;
+    }
+  }
+  try {
+    const previous = await readText(path, "utf8").catch(() => "");
+    const next = `${JSON.stringify(document)}\n`;
+    if (previous !== next) await writeDeskStore(path, document);
+    return { ...document, source: { ...document.source, store: "current" } };
+  } catch {
+    return { ...document, source: { ...document.source, store: "unavailable" } };
+  }
 }

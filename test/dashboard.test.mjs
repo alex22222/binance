@@ -552,6 +552,39 @@ test("keeps an automatically approved request read-only while it awaits revalida
   assert.equal(snapshot.approvalRequest.displayStatus, "AUTO_APPROVED_REVALIDATING");
 });
 
+test("keeps an audit-unavailable request decidable while automatic approval is on", () => {
+  const nowMs = Date.parse("2026-07-24T13:00:00.000Z");
+  const snapshot = buildDashboardSnapshot({
+    config: { ...config, mode: "live" },
+    state: {
+      date: "2026-07-24",
+      realizedPnlUsdt: 0,
+      updatedAt: "2026-07-24T12:59:30.000Z",
+      position: null,
+      pendingOrder: null,
+      approvalRequest: {
+        approvalId: "0123456789abcdef01234567",
+        status: "PENDING_CONFIRMATION",
+        side: "BUY",
+        symbol: "TSLA",
+        expiresAt: "2026-07-24T13:04:00.000Z",
+        audit: { status: "OFFICIAL_RWA_UNSUPPORTED_ACKNOWLEDGED" }
+      }
+    },
+    approvalControl: {
+      enabled: true,
+      updatedAt: "2026-07-24T12:00:00.000Z",
+      updatedBy: "dashboard"
+    },
+    traceRecords: [],
+    nowMs
+  });
+
+  assert.equal(snapshot.approvalRequest.automaticallyApproved, false);
+  assert.equal(snapshot.approvalRequest.canDecide, true);
+  assert.equal(snapshot.approvalRequest.displayStatus, "PENDING_CONFIRMATION");
+});
+
 test("marks an old heartbeat as stale and exposes the last cycle error", () => {
   const snapshot = buildDashboardSnapshot({
     config,

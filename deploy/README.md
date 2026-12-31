@@ -55,7 +55,13 @@ Bot notifications append `DASHBOARD_PUBLIC_ORIGIN` as a mobile Dashboard link.
 List extra hostnames, such as a `www` alias, after it separated by commas; links
 always use the first entry.
 The same credentials work in the `/login` form used by Feishu and other mobile
-webviews that do not display an HTTP Basic Auth prompt.
+webviews that do not display an HTTP Basic Auth prompt. Both share the failure
+limit by socket peer by default, including clients behind one proxy.
+Leave `DASHBOARD_EXCLUSIVE_PROXY_IP` unset unless only the proxy can connect
+from that exact peer address, including on the same host. Loopback alone is
+insufficient. This one HTTPS hop must overwrite X-Real-IP with the address it
+observes, append that address to X-Forwarded-For and set X-Forwarded-Proto to
+`https`. Only that observed address can then separate failure counts.
 If the bot confirms a wallet disconnect, the Dashboard service may start the
 official BAW QR sign-in flow and therefore shares the protected BAW session
 directory with the bot.
@@ -73,13 +79,17 @@ from the trading hash or refresh the authorization baseline to hide this.
 
 Personal-assets pages, shared navigation and OCR use the existing Dashboard-only
 loader and immutable `/opt/binance-agentic-personal-assets/releases/<id>/`
-releases. Prepare a manifest with all sixteen loader/page/collector module
-hashes required by the current personal-assets loader. Optional supporting files
-are limited to `README.md`, `docs/personal-assets-page.md`,
-`scripts/sync-personal-assets.mjs`, `scripts/snapshot-personal-assets.mjs`,
-the four `deploy/binance-personal-assets-{sync,daily-snapshot}.{service,timer}`
-templates, OCR resources and personal-assets tests. No other source module,
-script or systemd unit is accepted. Then use the guarded staging entry:
+releases. The required modules and the optional supporting files are the
+two lists in `ops/personal-assets/dashboard-release-files.mjs`. No other
+source module, script, or systemd unit is accepted.
+
+Prepare the guard separately from the reviewed checkout with
+`node scripts/prepare-dashboard-release-tool.mjs <new-tool-directory>`.
+Keep the complete versioned directory, including the relative entry symlink,
+`dashboard-release/stage.mjs` and its sibling `personal-assets/dashboard-release-files.mjs`.
+Verify both files against the reviewed source and keep the tool root-owned
+and protected from other writers. The commands below assume `current`
+resolves to this tool directory and the documented mounts are available.
 
 ```bash
 sudo node /opt/binance-dashboard-release-tools/current/stage.mjs check /path/to/prepared-ui-payload new-release-id
@@ -103,6 +113,28 @@ explicit review/authorization.
 This guard is the supported UI staging path, not a claim that arbitrary root
 commands cannot bypass it. Never copy a full local checkout over a running Live
 checkout for a page-only update.
+
+## What can place a live order
+
+Only `binance-agentic-stock-bot` submits a wallet swap. It does that after an
+approval, a fresh quote, and the strategy gate. `binance-agentic-dashboard`
+can record an approval, an emergency stop, or a strategy control change; it
+does not submit the swap. `binance-agentic-authorization` renews or withholds
+the experimental lease; a halted lease blocks new experimental entries.
+
+These timers are read-only collectors or research. Leave the research ones
+disabled unless that research run is the task:
+
+- Read-only and expected when the host is up: market overview, BTC radar,
+  crypto watch, personal-asset sync, personal-asset daily snapshot, and the
+  authorization status check.
+- Research or paper, not a live order path: strategy validation, strategy
+  evidence, shadow outcomes, turtle paper, both weekly ETF paper timers, ETF
+  frequency paper, off-hours research, monthly research, premarket brief,
+  trade review, SPY open check, and strategy daily.
+
+Adding a page does not add an order path. A new read-only page belongs in the
+Dashboard release list in `ops/personal-assets/dashboard-release-files.mjs`.
 
 ## Start in safe mode
 
