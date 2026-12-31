@@ -19,7 +19,7 @@ class Node {
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren() { this.children = []; this.text = ""; }
   setAttribute(key, value) { this.attributes[key] = value; }
-  addEventListener() {}
+  addEventListener(type, listener) { if (type === "click") this.click = listener; }
   contains() { return false; }
   querySelectorAll() { return []; }
 }
@@ -235,6 +235,20 @@ test("performance tab does not reset shared evidence used by daily records", () 
   view.run('section = "daily"; renderDossier()');
   assert.match(view.get("dossierContent").textContent, /40 \/ 100/);
   assert.doesNotMatch(view.get("dossierContent").textContent, /尚无此来源的每日记录/);
+});
+
+test("clicking the selected performance fallback keeps the daily source until a different tab is chosen", () => {
+  for (const source of ["history", "shadow"]) {
+    const view = page();
+    view.run(`selectedId = "daily-turtle-55-20"; evidence = "${source}"; renderDossier()`);
+    const head = view.get("dossierContent").children.find(node => node.className === "analysis-head");
+    const [live, paper] = head.children[0].children;
+    assert.equal(live.attributes["aria-pressed"], "true");
+    live.click();
+    assert.equal(view.run("evidence"), source);
+    paper.click();
+    assert.equal(view.run("evidence"), "paper");
+  }
 });
 
 test("missing or corrupt daily archives show a gap, not a synthetic day or score", () => {

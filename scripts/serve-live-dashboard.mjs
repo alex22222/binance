@@ -35,6 +35,7 @@ import { readApprovalControl, writeApprovalControl } from "../src/approval-contr
 import { assertSwitchableStrategy, DEFAULT_STRATEGY_ID, writeStrategyControl } from "../src/strategy-lab.mjs";
 import { assertStrategyGate, loadStrategyGate } from "../src/strategy-governance.mjs";
 import { createWalletLoginManager } from "../src/wallet-login.mjs";
+import * as dashboardAuth from "../src/dashboard-auth.mjs";
 import {
   dashboardAllowedOrigins,
   dashboardAuthConfig,
@@ -157,7 +158,25 @@ function requireAuthentication(request, response) {
   // Remember explicit logout so cached browser Basic credentials cannot sign
   // the user straight back in. The login form replaces this invalid cookie.
   const signedOut = authConfig.enabled && String(request.headers.cookie || "").split(";").some((part) => part.trim() === signedOutCookie);
-  if (!signedOut && dashboardRequestAuthorized(request, authConfig)) return true;
+  if (!authConfig.enabled || (!signedOut && dashboardSessionAuthorized(request, authConfig))) return true;
+  if (!signedOut && request.headers.authorization?.startsWith("Basic ")) {
+    const client = loginClientKey(request);
+    const blocked = loginLimiter.blocked(client);
+    if (!blocked && dashboardRequestAuthorized(request, authConfig)) {
+      loginLimiter.recordSuccess(client);
+      return true;
+    }
+    if (blocked || loginLimiter.recordFailure(client)) {
+      response.writeHead(429, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Retry-After": "900",
+        "X-Content-Type-Options": "nosniff"
+      });
+      response.end(JSON.stringify({ error: "Too many login attempts" }));
+      return false;
+    }
+  }
   if (request.method === "GET" && dashboardDocumentPath(request.url) && !String(request.headers.accept || "").includes("application/json")) {
     response.writeHead(303, {
       "Location": dashboardLoginLocation(request.url),
@@ -183,6 +202,7 @@ function requireAuthentication(request, response) {
 
 const server = createServer(async (request, response) => {
   try {
+    const theme = themeFromCookie(request.headers.cookie);
     if (request.method === "GET" && request.url === "/favicon.svg") {
       response.writeHead(200, {
         "Content-Type": "image/svg+xml; charset=utf-8",
@@ -205,7 +225,7 @@ const server = createServer(async (request, response) => {
         "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         "X-Content-Type-Options": "nosniff"
       });
-      response.end(dashboardLoginHtml({ next }));
+      response.end(dashboardLoginHtml({ theme, next }));
       return;
     }
     if (request.method === "POST" && request.url === "/login") {
@@ -226,7 +246,7 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ limited: true, next }));
+        response.end(dashboardLoginHtml({ theme, limited: true, next }));
         return;
       }
       if (!dashboardCredentialsAuthorized(body.get("username"), body.get("password"), authConfig)) {
@@ -238,7 +258,7 @@ const server = createServer(async (request, response) => {
             "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
             "X-Content-Type-Options": "nosniff"
           });
-          response.end(dashboardLoginHtml({ limited: true, next }));
+          response.end(dashboardLoginHtml({ theme, limited: true, next }));
           return;
         }
         response.writeHead(401, {
@@ -247,7 +267,7 @@ const server = createServer(async (request, response) => {
           "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
           "X-Content-Type-Options": "nosniff"
         });
-        response.end(dashboardLoginHtml({ invalid: true, next }));
+        response.end(dashboardLoginHtml({ theme, invalid: true, next }));
         return;
       }
       loginLimiter.recordSuccess(client);
@@ -281,8 +301,15 @@ const server = createServer(async (request, response) => {
       response.end(JSON.stringify({ success: true }));
       return;
     }
+    // Only the website overlay provides this route. Its handler requires a
+    // dedicated Bearer token, independent of browser sessions and login limits.
+    if (dashboardAuth.healthIngestGate?.(request)) {
+      if (await handlePersonalAssetsRequest({ request, response, stateDir: personalAssetsDirectory, requireAllowedOrigin })) return;
+      response.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ error: "Authentication required" }));
+      return;
+    }
     if (!requireAuthentication(request, response)) return;
-    const theme = themeFromCookie(request.headers.cookie);
     if (await handlePersonalAssetsRequest({ request, response, stateDir: personalAssetsDirectory, requireAllowedOrigin })) return;
     if (request.method === "GET" && request.url === "/health") {
       response.writeHead(200, {

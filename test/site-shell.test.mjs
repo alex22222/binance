@@ -30,8 +30,10 @@ test("light is the default theme, dark stays behind data-theme, and brand hue st
   assert.doesNotMatch(SITE_CSS, /Inter,/);
   const fixes = SITE_CSS.split("\n").filter((line) => line.includes("body:has("));
   assert.ok(fixes.length >= 10);
+  const radar = fixes.find(line => line.includes('[href="/crypto"]'));
+  assert.match(radar, /--track:var\(--surface-3\);--warn:var\(--gold\)/);
   for (const line of fixes) {
-    assert.match(line, /^html:not\(\[data-theme=dark\]\) body:has\((\.site-nav a\[aria-current\]\[href="\/dashboard"\]|form\[action="\/login"\])\)/, line);
+    assert.match(line, /^html:not\(\[data-theme=dark\]\) body:has\((\.site-nav a\[aria-current\]\[href="\/(?:dashboard|crypto)"\]|form\[action="\/login"\])\)/, line);
   }
 });
 

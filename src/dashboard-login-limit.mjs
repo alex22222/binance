@@ -2,11 +2,8 @@ const WINDOW_MS = 15 * 60 * 1000;
 const FAILURE_LIMIT = 8;
 
 export function loginClientKey(request) {
-  const remote = String(request.socket?.remoteAddress || "");
-  const forwarded = String(request.headers?.["x-forwarded-for"] || "").split(",")[0].trim();
-  const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
-  const key = loopback && forwarded ? forwarded : remote;
-  return key || "unknown";
+  // Loopback alone does not authenticate a proxy. Never key on client-supplied headers.
+  return request.socket?.remoteAddress || "unknown";
 }
 
 export function createLoginLimiter({ limit = FAILURE_LIMIT, windowMs = WINDOW_MS, now = () => Date.now() } = {}) {

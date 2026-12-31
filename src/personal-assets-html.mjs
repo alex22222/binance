@@ -34,7 +34,19 @@ export function personalAssetsHtml({ nonce, theme = "light" } = {}) {
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>个人资产 · HQ Capital</title>
-<script nonce="${safeNonce}">(()=>{const theme=${JSON.stringify(theme === "dark" ? "dark" : "light")};document.documentElement.dataset.theme=theme;try{localStorage.setItem("hq-theme",theme);localStorage.setItem("assets-theme",theme);document.cookie="hq-theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"}catch{}})()</script>
+<script nonce="${safeNonce}">(()=>{
+  const theme=${JSON.stringify(theme === "dark" ? "dark" : "light")};
+  let saved;
+  try {
+    if (!/(?:^|;\\s*)hq-theme=(dark|light)(?:;|$)/.test(document.cookie)) {
+      saved = ["hq-theme", "assets-theme"].map(key => localStorage.getItem(key)).find(value => value === "dark" || value === "light");
+    }
+  } catch {}
+  function apply(theme) {
+    document.documentElement.dataset.theme=theme;try{localStorage.setItem("hq-theme",theme);localStorage.setItem("assets-theme",theme);document.cookie="hq-theme="+theme+"; Path=/; Max-Age=31536000; SameSite=Lax"}catch{}
+  }
+  apply(saved || theme);
+})()</script>
 <style>
 ${SITE_CSS}
 :root{--site-width:1280px;${categoryVars(LIGHT_CATEGORY_COLORS)}}
